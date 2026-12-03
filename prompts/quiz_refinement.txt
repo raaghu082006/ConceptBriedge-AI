@@ -1,0 +1,14 @@
+Your previous quiz JSON output failed validation.
+
+VALIDATION ERROR:
+{validation_error}
+
+MALFORMED OUTPUT TO REPAIR:
+{malformed_output}
+
+INSTRUCTIONS:
+1. Repair ONLY the JSON structure/fields so it matches:
+   {"questions": [{"question_text": "...", "question_type": "mcq", "options": ["A", "B", "C", "D"], "correct_answer": "A", "explanation": "...", "difficulty": "Beginner|Intermediate|Advanced", "concept_id": 1, "concept_name": "...", "source_evidence": ["..."], "source_pages": [1], "confidence": 0.9}]}
+2. Ensure every question has EXACTLY 4 distinct options and `correct_answer` equals one of those 4 options.
+3. Do NOT invent new concept IDs, facts, or page numbers not present in the original output.
+4. Output VALID JSON ONLY with no markdown fences or extra text.

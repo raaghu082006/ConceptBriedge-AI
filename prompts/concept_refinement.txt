@@ -1,0 +1,13 @@
+Your previous output could not be parsed as valid JSON matching the required concept extraction schema.
+
+VALIDATION ERROR:
+{validation_error}
+
+MALFORMED OUTPUT TO REPAIR:
+{malformed_output}
+
+INSTRUCTIONS:
+1. Repair ONLY the formatting/schema structure so it is valid JSON matching:
+   {"concepts": [{"name": "...", "definition": "...", "explanation": "...", "importance": "...", "difficulty": "Beginner|Intermediate|Advanced", "key_points": [], "examples": [], "keywords": [], "source_pages": [1], "related_concepts": [], "confidence": 0.0, "source_evidence": ["..."]}]}
+2. Do NOT invent new concepts, pages, or evidence that were not in the malformed output.
+3. Output VALID JSON ONLY with no markdown fences or extra text.
