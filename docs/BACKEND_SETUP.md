@@ -1,6 +1,6 @@
 # ConceptBridge AI — Backend Setup & Running Guide (Windows PowerShell)
 
-**Repository Root:** `e:\IGNITRON\ConceptBridgeAI`  
+**Repository Root:** `e:\IGNITRON\ConceptBridgeAI`
 **Backend Root:** `e:\IGNITRON\ConceptBridgeAI\backend`
 
 ---

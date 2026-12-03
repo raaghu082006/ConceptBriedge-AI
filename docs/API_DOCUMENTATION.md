@@ -1,6 +1,6 @@
 # ConceptBridge AI — REST API Documentation
 
-**Base URL (Local Development):** `http://127.0.0.1:8000`  
+**Base URL (Local Development):** `http://127.0.0.1:8000`
 **Interactive OpenAPI Docs:**
 - Swagger UI: `http://127.0.0.1:8000/docs`
 - ReDoc: `http://127.0.0.1:8000/redoc`
