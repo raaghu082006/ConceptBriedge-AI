@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import csv
 import io
 import json
@@ -16,7 +17,7 @@ import pymupdf as fitz
 from api.dependencies import get_ai_engine
 from api.main import create_app
 from config.settings import Settings
-from database.db import init_db, verify_schema
+from database.db import EXPECTED_TABLES, init_db, verify_schema
 from database.operations import create_student, get_student_study_plans
 from modules.ai_engine import (
     AIAuthenticationError,
@@ -69,6 +70,51 @@ class _FakeAPIModels:
             raise AINetworkError("503 service unavailable")
 
         prompt = str(contents)
+        # React Material Analysis prompt (check before generic "concepts" match!)
+        if '"detectedSubject"' in prompt:
+            payload = {
+                "detectedSubject": "Algorithms & Problem Solving",
+                "isUncertainSubject": False,
+                "suggestedCategory": "Engineering & Technology",
+                "suggestedLevel": "Undergraduate",
+                "pedagogyFocus": "Focus on asymptotic intuition and base-case trace checks.",
+                "documentSummary": "Study notes covering Binary Search and Recursion.",
+                "chapters": [
+                    {"title": "Searching & Recursion", "topics": ["Binary Search", "Recursion"]}
+                ],
+                "concepts": [
+                    {
+                        "tempId": "c1",
+                        "name": "Binary Search",
+                        "topic": "Searching",
+                        "chapterTitle": "Searching & Recursion",
+                        "summary": "Halves a sorted search interval at each step for O(log n) lookup.",
+                        "difficulty": "foundational",
+                        "prerequisiteTempIds": [],
+                        "relatedTempIds": ["c2"],
+                        "sourcePages": [1],
+                        "sourceEvidence": [
+                            "Binary Search locates values inside a sorted array by inspecting the middle element"
+                        ],
+                    },
+                    {
+                        "tempId": "c2",
+                        "name": "Recursion",
+                        "topic": "Decomposition",
+                        "chapterTitle": "Searching & Recursion",
+                        "summary": "Breaks problems into smaller self-similar calls until a base case.",
+                        "difficulty": "intermediate",
+                        "prerequisiteTempIds": ["c1"],
+                        "relatedTempIds": ["c1"],
+                        "sourcePages": [1],
+                        "sourceEvidence": [
+                            "Recursion solves problems by breaking them into smaller self-similar subproblems"
+                        ],
+                    },
+                ],
+            }
+            return SimpleNamespace(text=json.dumps(payload))
+
         # Concept extraction response
         if '"concepts"' in prompt:
             payload = {
@@ -295,6 +341,17 @@ class _FakeAPIModels:
             }
             return SimpleNamespace(text=json.dumps(payload))
 
+        # Assessment misconception diagnosis
+        if '"misconceptionAnalysis"' in prompt:
+            payload = {
+                "misconceptionAnalysis": "Strengthen base-case and midpoint termination checks before advancing.",
+                "recommendations": [
+                    "Review Recursion termination examples in the AI Tutor.",
+                    "Practice midpoint index updates on small arrays.",
+                ],
+            }
+            return SimpleNamespace(text=json.dumps(payload))
+
         return SimpleNamespace(text="{}")
 
 
@@ -330,7 +387,7 @@ def test_health_docs_cors_auth_and_token_security(tmp_path: Path) -> None:
     h_json = health.json()
     assert h_json["status"] == "ok"
     assert h_json["database_valid"] is True
-    assert h_json["tables_count"] == 17
+    assert h_json["tables_count"] == len(EXPECTED_TABLES)
     assert "AIza" not in health.text
     assert health.headers["X-Content-Type-Options"] == "nosniff"
     assert health.headers["X-Frame-Options"] == "DENY"
@@ -663,7 +720,8 @@ def test_api_gemini_errors_payload_limit_and_legacy_db_migration(tmp_path: Path)
     init_db(legacy_db)
     assert verify_schema(legacy_db)["is_valid"] is True
 
-    # Verify Gemini errors map cleanly without leaking secrets
+    # Verify local document processing works even when Gemini is failing,
+    # and Gemini errors on AI explanation map cleanly without leaking secrets
     for mode, expected_code in (("auth", 502), ("rate", 429), ("network", 503)):
         client, _, _ = _build_test_client(tmp_path / mode, error_mode=mode)
         reg = client.post(
@@ -682,8 +740,18 @@ def test_api_gemini_errors_payload_limit_and_legacy_db_migration(tmp_path: Path)
             headers=hdr,
             json={"extract_concepts": True, "index_embeddings": False},
         )
-        assert proc.status_code == expected_code
-        assert "AIzaMockApiSecretKeyDoNotLeak777" not in proc.text
+        assert proc.status_code == 200
+        assert proc.json()["concepts_saved"] >= 1
+        concepts = client.get("/api/concepts", headers=hdr, params={"document_id": doc_id}).json()
+        assert len(concepts) >= 1
+
+        exp_err = client.post(
+            f"/api/concepts/{concepts[0]['id']}/explain",
+            headers=hdr,
+            json={"style": "Beginner"},
+        )
+        assert exp_err.status_code == expected_code
+        assert "AIzaMockApiSecretKeyDoNotLeak777" not in exp_err.text
 
     # Request size limit middleware rejects oversized Content-Length cleanly with 413
     client, _, _ = _build_test_client(tmp_path / "size")
@@ -693,3 +761,496 @@ def test_api_gemini_errors_payload_limit_and_legacy_db_migration(tmp_path: Path)
         headers={"Content-Type": "application/json", "Content-Length": str(50 * 1024 * 1024)},
     )
     assert big.status_code == 413
+
+
+def test_react_frontend_compatibility_workflows_and_cookie_csrf(tmp_path: Path) -> None:
+    client, _, _ = _build_test_client(tmp_path)
+
+    # 1. Demo workspace sets HttpOnly cb_session cookie and seeds real SQLite subjects
+    demo = client.post("/api/auth/demo", json={})
+    assert demo.status_code == 200
+    assert demo.json()["user"]["isDemo"] is True
+    assert len(demo.json()["subjects"]) >= 1
+    assert "cb_session" in demo.cookies
+
+    # Cookie-only mutation without CSRF header or matching Origin must be blocked (403)
+    csrf_fail = client.post("/api/subjects", json={"name": "Blocked Subject"})
+    assert csrf_fail.status_code == 403
+
+    # Adding X-Requested-With passes cookie CSRF guard
+    csrf_hdr = {"X-Requested-With": "ConceptBridgeAI"}
+    me = client.get("/api/auth/me")
+    assert me.status_code == 200
+    assert me.json()["authenticated"] is True
+
+    client.post("/api/auth/logout", headers=csrf_hdr)
+    assert client.get("/api/auth/me").status_code == 401
+
+    # 2. Register Alice & Bob (Bearer + cookie)
+    reg_a = client.post(
+        "/api/auth/register",
+        json={"name": "Alice React", "email": "alice.react@study.edu", "password": "AlicePassword123"},
+    )
+    assert reg_a.status_code == 201
+    h_a = {"Authorization": f"Bearer {reg_a.json()['token']}"}
+
+    reg_b = client.post(
+        "/api/auth/register",
+        json={"name": "Bob React", "email": "bob.react@study.edu", "password": "BobPassword123"},
+    )
+    h_b = {"Authorization": f"Bearer {reg_b.json()['token']}"}
+
+    # 3. Analyze base64 PDF + reject blank scanned PDF
+    blank_doc = fitz.open()
+    blank_doc.new_page()
+    blank_b64 = base64.b64encode(blank_doc.tobytes()).decode("ascii")
+    blank_doc.close()
+    scan_res = client.post(
+        "/api/materials/analyze",
+        headers=h_a,
+        json={"fileName": "scan.pdf", "mimeType": "application/pdf", "base64Data": blank_b64, "existingSubjectNames": []},
+    )
+    assert scan_res.status_code == 400
+    assert scan_res.json()["extractionMeta"]["isScanned"] is True
+
+    pdf_b64 = base64.b64encode(_make_pdf_bytes()).decode("ascii")
+    an_res = client.post(
+        "/api/materials/analyze",
+        headers=h_a,
+        json={"fileName": "algos.pdf", "mimeType": "application/pdf", "base64Data": pdf_b64, "existingSubjectNames": []},
+    )
+    assert an_res.status_code == 200
+    an_json = an_res.json()
+    assert an_json["analysis"]["detectedSubject"] == "Computer Science & Data Structures"
+    assert an_json["analysis"]["extractionSource"] == "local_rule_engine"
+    assert an_json["extractionMeta"]["extractionEngineStatus"] == "Local PDF Extraction Active"
+    assert an_json["extractionMeta"]["duplicateWarning"] is None
+
+    # Offline safety proof: /api/materials/analyze + /api/materials/confirm work even when Gemini fails with auth error
+    offline_client, _, _ = _build_test_client(tmp_path / "offline_pdf", error_mode="auth")
+    off_reg = offline_client.post(
+        "/api/auth/register",
+        json={"name": "Offline Material User", "email": "offline@study.edu", "password": "OfflinePassword123"},
+    )
+    h_off = {"Authorization": f"Bearer {off_reg.json()['token']}"}
+    off_an = offline_client.post(
+        "/api/materials/analyze",
+        headers=h_off,
+        json={"fileName": "algos.pdf", "mimeType": "application/pdf", "base64Data": pdf_b64, "existingSubjectNames": []},
+    )
+    assert off_an.status_code == 200
+    assert len(off_an.json()["analysis"]["concepts"]) >= 2
+    off_conf = offline_client.post(
+        "/api/materials/confirm",
+        headers=h_off,
+        json={
+            "targetMode": "new",
+            "customSubjectName": off_an.json()["analysis"]["detectedSubject"],
+            "customCategory": off_an.json()["analysis"]["suggestedCategory"],
+            "customLevel": off_an.json()["analysis"]["suggestedLevel"],
+            "fileName": off_an.json()["extractionMeta"]["fileName"],
+            "fileHash": off_an.json()["extractionMeta"]["fileHash"],
+            "mimeType": off_an.json()["extractionMeta"]["mimeType"],
+            "extractedText": off_an.json()["extractionMeta"]["extractedText"],
+            "rawExcerpt": off_an.json()["extractionMeta"]["excerpt"],
+            "pageCount": off_an.json()["extractionMeta"]["pageCount"],
+            "totalChars": off_an.json()["extractionMeta"]["totalChars"],
+            "isScanned": False,
+            "analysis": off_an.json()["analysis"],
+        },
+    )
+    assert off_conf.status_code == 201
+
+    # 4. Confirm material creates SQLite subject, chapters, concepts, chunks & embeddings
+    conf = client.post(
+        "/api/materials/confirm",
+        headers=h_a,
+        json={
+            "targetMode": "new",
+            "customSubjectName": an_json["analysis"]["detectedSubject"],
+            "customCategory": an_json["analysis"]["suggestedCategory"],
+            "customLevel": an_json["analysis"]["suggestedLevel"],
+            "fileName": an_json["extractionMeta"]["fileName"],
+            "fileHash": an_json["extractionMeta"]["fileHash"],
+            "mimeType": an_json["extractionMeta"]["mimeType"],
+            "extractedText": an_json["extractionMeta"]["extractedText"],
+            "rawExcerpt": an_json["extractionMeta"]["excerpt"],
+            "pageCount": an_json["extractionMeta"]["pageCount"],
+            "totalChars": an_json["extractionMeta"]["totalChars"],
+            "isScanned": False,
+            "analysis": an_json["analysis"],
+        },
+    )
+    assert conf.status_code == 201
+    subj = conf.json()["subject"]
+    sid = subj["id"]
+    assert len(subj["materials"]) == 1
+    assert len(subj["chapters"]) == 1
+    assert len(subj["concepts"]) == 2
+    c_first = subj["concepts"][0]
+
+    # Duplicate upload detection triggers on re-analysis for Alice
+    dup_an = client.post(
+        "/api/materials/analyze",
+        headers=h_a,
+        json={"fileName": "algos.pdf", "mimeType": "application/pdf", "base64Data": pdf_b64, "existingSubjectNames": []},
+    )
+    assert dup_an.json()["extractionMeta"]["duplicateWarning"]["subjectId"] == sid
+
+    # Manual concept + progress update + auto-schedule
+    add_c = client.post(
+        f"/api/subjects/{sid}/concepts",
+        headers=h_a,
+        json={
+            "name": "Merge Sort",
+            "topic": "Sorting",
+            "summary": "Divide-and-conquer sorting in O(n log n).",
+            "difficulty": "intermediate",
+            "prerequisites": [c_first["id"]],
+        },
+    )
+    assert add_c.status_code == 201
+    assert len(add_c.json()["subject"]["concepts"]) == 3
+
+    prog = client.patch(
+        f"/api/subjects/{sid}/concepts/{c_first['id']}",
+        headers=h_a,
+        json={"mastery": 80, "status": "mastered", "incrementPractice": True},
+    )
+    assert prog.status_code == 200
+    assert prog.json()["concept"]["mastery"] == 80
+
+    sched = client.post(
+        "/api/revision/auto-schedule",
+        headers=h_a,
+        json={"updates": [{"subjectId": sid, "conceptId": c_first["id"], "nextRevisionAt": "2026-12-10T09:00:00Z"}]},
+    )
+    assert sched.status_code == 200 and sched.json()["count"] == 1
+
+    # 5. Document-grounded AI Tutor persists turns in SQLite
+    tutor_res = client.post(
+        "/api/tutor",
+        headers=h_a,
+        json={
+            "subjectId": sid,
+            "subjectName": subj["name"],
+            "category": subj["category"],
+            "level": subj["level"],
+            "pedagogyFocus": subj["pedagogyFocus"],
+            "mode": "explain",
+            "conceptId": c_first["id"],
+            "conceptName": c_first["name"],
+            "history": [],
+            "message": "How does Binary Search halve the array?",
+        },
+    )
+    assert tutor_res.status_code == 200
+    assert "Binary Search" in tutor_res.json()["reply"]
+    assert "Grounded Sources:" in tutor_res.json()["reply"]
+
+    # 6. Assessment generate hides correctIndex & explanation; submit evaluates deterministically
+    a_gen = client.post(
+        "/api/assessments/generate",
+        headers=h_a,
+        json={"subjectId": sid, "subjectName": subj["name"], "category": subj["category"], "level": subj["level"], "concepts": subj["concepts"], "count": 4},
+    )
+    assert a_gen.status_code == 200
+    assert "correctIndex" not in a_gen.text
+    assert "correct_answer" not in a_gen.text
+    assert "explanation" not in a_gen.text
+    gen_assess = a_gen.json()["assessment"]
+
+    # Mix one wrong answer (index 1) so misconception feedback & weak concepts execute cleanly
+    ans_map = {
+        q["id"]: (1 if idx == 0 else 0)
+        for idx, q in enumerate(gen_assess["questions"])
+    }
+    a_sub = client.post(
+        "/api/assessments/submit",
+        headers=h_a,
+        json={"subjectId": sid, "assessmentId": gen_assess["id"], "title": gen_assess["title"], "questions": gen_assess["questions"], "answers": ans_map},
+    )
+    assert a_sub.status_code == 200
+    sub_json = a_sub.json()
+    assert isinstance(sub_json["assessment"]["scorePercent"], int)
+    assert isinstance(sub_json["assessment"]["questions"][0]["correctIndex"], int)
+
+    # Duplicate submit blocked (409)
+    assert client.post(
+        "/api/assessments/submit",
+        headers=h_a,
+        json={"subjectId": sid, "assessmentId": gen_assess["id"], "title": gen_assess["title"], "questions": gen_assess["questions"], "answers": ans_map},
+    ).status_code == 409
+
+    # 7. Cross-student IDOR protection (Bob -> 403 on Alice's subject endpoints)
+    assert client.patch(f"/api/subjects/{sid}", headers=h_b, json={"name": "Hijack"}).status_code == 403
+    assert client.post(f"/api/subjects/{sid}/concepts", headers=h_b, json={"name": "Inject"}).status_code == 403
+    assert client.post("/api/tutor", headers=h_b, json={"subjectId": sid, "message": "Leak notes"}).status_code == 403
+    assert client.post("/api/assessments/generate", headers=h_b, json={"subjectId": sid}).status_code == 403
+    assert client.delete(f"/api/subjects/{sid}", headers=h_b).status_code == 403
+
+    # Alice deletes her subject cleanly
+    assert client.delete(f"/api/subjects/{sid}", headers=h_a).status_code == 200
+    assert client.get("/api/subjects", headers=h_a).json()["subjects"] == []
+
+
+
+def test_language_onboarding_pptx_ocr_revision_reschedule_and_dashboard_metrics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+    from PIL import Image
+    from pptx import Presentation
+    import pytesseract
+    import modules.multi_format_extractor as mf
+
+    client, _, _ = _build_test_client(tmp_path)
+
+    # 1. Newly registered user requires mandatory language selection
+    reg = client.post(
+        "/api/auth/register",
+        json={"name": "Ananya", "email": "ananya@study.edu", "password": "Password123!"},
+    )
+    assert reg.status_code == 201
+    user_obj = reg.json()["user"]
+    assert user_obj["preferredLanguage"] is None
+    assert user_obj["languageOnboarded"] is False
+    hdr = {"Authorization": f"Bearer {reg.json()['token']}"}
+
+    reg_bob = client.post(
+        "/api/auth/register",
+        json={"name": "Bob", "email": "bob.lang@study.edu", "password": "Password123!"},
+    )
+    h_bob = {"Authorization": f"Bearer {reg_bob.json()['token']}"}
+
+    # 2. Persist Hindi then Kannada via PUT /api/auth/language and verify /api/auth/me
+    lang_res = client.put("/api/auth/language", headers=hdr, json={"language": "hindi"})
+    assert lang_res.status_code == 200
+    assert lang_res.json()["preferredLanguage"] == "hindi"
+    assert lang_res.json()["languageOnboarded"] is True
+
+    me_res = client.get("/api/auth/me", headers=hdr)
+    assert me_res.status_code == 200
+    assert me_res.json()["user"]["preferredLanguage"] == "hindi"
+
+    client.put("/api/auth/language", headers=hdr, json={"language": "kannada"})
+    assert client.get("/api/auth/me", headers=hdr).json()["user"]["preferredLanguage"] == "kannada"
+
+    # 3. Upload & analyze PPTX locally even with Gemini failing
+    off_client, _, _ = _build_test_client(tmp_path / "offline_pptx", error_mode="auth")
+    off_reg = off_client.post(
+        "/api/auth/register",
+        json={"name": "PPTX Student", "email": "pptx@study.edu", "password": "Password123!"},
+    )
+    h_off = {"Authorization": f"Bearer {off_reg.json()['token']}"}
+
+    prs = Presentation()
+    s1 = prs.slides.add_slide(prs.slide_layouts[1])
+    s1.shapes.title.text = "Neural Networks"
+    s1.placeholders[1].text_frame.text = "Perceptron is defined as a single-layer linear binary classifier."
+    buf = io.BytesIO()
+    prs.save(buf)
+    pptx_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    an_pptx = off_client.post(
+        "/api/materials/analyze",
+        headers=h_off,
+        json={
+            "fileName": "nn_slides.pptx",
+            "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "base64Data": pptx_b64,
+            "existingSubjectNames": [],
+        },
+    )
+    assert an_pptx.status_code == 200
+    pptx_json = an_pptx.json()
+    assert pptx_json["extractionMeta"]["sourceFormat"] == "pptx"
+    assert pptx_json["extractionMeta"]["unitLabel"] == "slide"
+    assert len(pptx_json["analysis"]["concepts"]) >= 1
+
+    # Confirm material -> persists concepts & materials cleanly
+    conf_pptx = off_client.post(
+        "/api/materials/confirm",
+        headers=h_off,
+        json={
+            "targetMode": "new",
+            "customSubjectName": pptx_json["analysis"]["detectedSubject"] or "Machine Learning",
+            "customCategory": pptx_json["analysis"]["suggestedCategory"],
+            "customLevel": pptx_json["analysis"]["suggestedLevel"],
+            "fileName": pptx_json["extractionMeta"]["fileName"],
+            "fileHash": pptx_json["extractionMeta"]["fileHash"],
+            "mimeType": pptx_json["extractionMeta"]["mimeType"],
+            "extractedText": pptx_json["extractionMeta"]["extractedText"],
+            "rawExcerpt": pptx_json["extractionMeta"]["excerpt"],
+            "pageCount": pptx_json["extractionMeta"]["pageCount"],
+            "totalChars": pptx_json["extractionMeta"]["totalChars"],
+            "isScanned": False,
+            "analysis": pptx_json["analysis"],
+        },
+    )
+    assert conf_pptx.status_code == 201
+    saved_subj = conf_pptx.json()["subject"]
+    sid = saved_subj["id"]
+    mat_id = saved_subj["materials"][0]["id"]
+    cid = saved_subj["concepts"][0]["id"]
+
+    # 4. PNG OCR upload works locally (with mocked Tesseract) without calling Gemini
+    fake_tess = tmp_path / "tesseract.exe"
+    fake_tess.write_text("stub", encoding="utf-8")
+    monkeypatch.setattr(mf, "_find_tesseract_cmd", lambda: str(fake_tess))
+    monkeypatch.setattr(
+        pytesseract,
+        "image_to_string",
+        lambda img: "Gradient Descent refers to an iterative optimization algorithm for finding local minima.",
+    )
+    img_buf = io.BytesIO()
+    Image.new("RGB", (240, 120), color=(255, 255, 255)).save(img_buf, format="PNG")
+    img_b64 = base64.b64encode(img_buf.getvalue()).decode("ascii")
+    an_img = off_client.post(
+        "/api/materials/analyze",
+        headers=h_off,
+        json={
+            "fileName": "board_gd.png",
+            "mimeType": "image/png",
+            "base64Data": img_b64,
+            "existingSubjectNames": [],
+        },
+    )
+    assert an_img.status_code == 200
+    assert an_img.json()["extractionMeta"]["sourceFormat"] == "image"
+
+    # 5. Revision reschedule + Dashboard real metrics + IDOR isolation on material deletion
+    resc = off_client.post(
+        "/api/revision/reschedule",
+        headers=h_off,
+        json={"subjectId": sid, "conceptId": cid, "nextRevisionAt": "2026-12-20T09:00:00Z", "note": "Exam week"},
+    )
+    assert resc.status_code == 200
+    assert resc.json()["concept"]["nextRevisionAt"] == "2026-12-20T09:00:00Z"
+    assert len(resc.json()["concept"]["revisionHistory"]) >= 1
+
+    metrics_res = off_client.get("/api/dashboard/metrics", headers=h_off)
+    assert metrics_res.status_code == 200
+    m_json = metrics_res.json()
+    assert m_json["studyStreakDays"] >= 1
+    assert m_json["learningMinutesTotal"] >= 5
+    assert len(m_json["weeklyLearningChart"]) == 7
+    assert len(m_json["revisionHistory"]) >= 1
+
+    # Bob registered on the SAME off_client DB cannot delete off_client's material
+    off_bob = off_client.post(
+        "/api/auth/register",
+        json={"name": "Off Bob", "email": "offbob@study.edu", "password": "Password123!"},
+    )
+    h_off_bob = {"Authorization": f"Bearer {off_bob.json()['token']}"}
+    assert off_client.delete(f"/api/subjects/{sid}/materials/{mat_id}", headers=h_off_bob).status_code == 403
+    assert client.delete(f"/api/subjects/{sid}/materials/{mat_id}", headers=h_bob).status_code in (403, 404)
+    # Owner can delete material cleanly
+    del_mat = off_client.delete(f"/api/subjects/{sid}/materials/{mat_id}", headers=h_off)
+    assert del_mat.status_code == 200
+    assert del_mat.json()["subject"]["materials"] == []
+
+
+def test_legacy_db_upgrade_language_onboarding_forgot_password_and_demo_isolation(
+    tmp_path: Path,
+) -> None:
+    """Reproduce and guard against pre-migration DB 500 on PUT /api/auth/language & /dashboard/metrics."""
+    from database.db import SCHEMA_FILE
+
+    legacy_db = tmp_path / "legacy_phase8.db"
+    with sqlite3.connect(legacy_db) as conn:
+        conn.executescript(SCHEMA_FILE.read_text(encoding="utf-8"))
+        # Simulate Phase 8 pre-migration state where subject_id existed,
+        # BEFORE preferred_language / source_format / revision_history_json were added.
+        conn.execute("ALTER TABLE uploaded_documents ADD COLUMN subject_id INTEGER;")
+        conn.execute("ALTER TABLE extracted_concepts ADD COLUMN subject_id INTEGER;")
+        conn.execute(
+            "INSERT INTO students (name, email, password_hash, is_active) VALUES ('Raghavendra R', 'raghu@example.com', 'hash', 1);"
+        )
+        conn.execute(
+            "INSERT INTO subjects (student_id, name, category, level) VALUES (1, 'Existing Subject', 'Science', 'Undergraduate');"
+        )
+
+    settings = Settings(
+        app_env="development",
+        database_path=legacy_db,
+        upload_dir=tmp_path / "uploads",
+        log_dir=tmp_path / "logs",
+        auth_secret_key=None,  # verify persistent dev secret across reloads
+        cors_allowed_origins=["http://localhost:5173"],
+    )
+    app_one = create_app(settings_provider=lambda: settings)
+    with TestClient(app_one) as c1:
+        # 1. Existing account preserved + language onboarding succeeds without OperationalError 500
+        reg = c1.post(
+            "/api/auth/register",
+            json={
+                "name": "Kiran K",
+                "email": "kiran@example.com",
+                "password": "StrongPassword123!",
+                "rememberMe": True,
+            },
+        )
+        assert reg.status_code == 201
+        assert reg.json()["user"]["languageOnboarded"] is False
+        assert reg.json()["user"]["preferredLanguage"] is None
+
+        csrf_hdr = {"X-Requested-With": "ConceptBridgeAI"}
+        for lang in ("english", "hindi", "kannada"):
+            save_lang = c1.put("/api/auth/language", headers=csrf_hdr, json={"language": lang})
+            assert save_lang.status_code == 200
+            assert save_lang.json()["preferredLanguage"] == lang
+            assert save_lang.json()["languageOnboarded"] is True
+
+        dash = c1.get("/api/dashboard/metrics")
+        assert dash.status_code == 200
+        assert "studyStreakDays" in dash.json()
+
+        # 2. Honest forgot-password endpoint
+        fp = c1.post("/api/auth/forgot-password", json={"email": "kiran@example.com"})
+        assert fp.status_code == 200
+        assert fp.json()["recoveryConfigured"] is False
+
+        saved_cookies = dict(c1.cookies)
+
+    # 3. Simulated backend restart / reload keeps cookie session valid via persistent .dev_auth_secret
+    app_two = create_app(settings_provider=lambda: settings)
+    with TestClient(app_two, cookies=saved_cookies) as c2:
+        me = c2.get("/api/auth/me")
+        assert me.status_code == 200
+        assert me.json()["user"]["preferredLanguage"] == "kannada"
+        assert me.json()["user"]["languageOnboarded"] is True
+
+        # Logout revokes session cleanly
+        assert c2.post("/api/auth/logout", headers={"X-Requested-With": "ConceptBridgeAI"}).status_code == 200
+        assert c2.get("/api/auth/me").status_code == 401
+
+        # 4. Demo session loads 2 sample subjects & stays completely isolated from Kiran/Raghu
+        demo = c2.post("/api/auth/demo", json={})
+        assert demo.status_code == 200
+        d_json = demo.json()
+        assert d_json["user"]["isDemo"] is True
+        assert len(d_json["subjects"]) == 2
+        assert any(len(s["assessments"]) >= 1 for s in d_json["subjects"])
+
+        # Changing demo language works without affecting real student's saved language
+        assert (
+            c2.put(
+                "/api/auth/language",
+                headers={"X-Requested-With": "ConceptBridgeAI"},
+                json={"language": "hindi"},
+            ).status_code
+            == 200
+        )
+
+    # Real student #1 & #2 still intact in upgraded legacy_db
+    with sqlite3.connect(legacy_db) as check_conn:
+        kiran_lang = check_conn.execute(
+            "SELECT preferred_language FROM students WHERE email = 'kiran@example.com';"
+        ).fetchone()[0]
+        raghu_subj = check_conn.execute(
+            "SELECT COUNT(*) FROM subjects WHERE student_id = 1;"
+        ).fetchone()[0]
+        assert kiran_lang == "kannada"
+        assert raghu_subj == 1
+

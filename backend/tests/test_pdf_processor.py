@@ -478,3 +478,69 @@ def test_legacy_database_safe_migration(tmp_path: Path) -> None:
     assert preserved is not None
     assert preserved["filename"] == "old_notes.pdf"
     assert preserved["extracted_text"] == "Legacy extracted text."
+
+
+def test_structured_text_parsing_paragraphs_sentences_and_lists() -> None:
+    from modules.pdf_processor import parse_structured_blocks, split_paragraphs, split_sentences
+
+    sample = (
+        "1. ALGORITHMS OVERVIEW\n"
+        "Sorting arranges items in order.\n\n"
+        "Divide and Conquer\n"
+        "Dr. Smith noted that Merge Sort runs in O(n log n) time (e.g. 2.5 ms for 1,000 items). It divides inputs recursively.\n"
+        "- Splits input into halves.\n"
+        "- Merges sorted halves efficiently.\n"
+        "1) Base case handles single elements.\n"
+        "2) Recursive step merges subarrays."
+    )
+    paras = split_paragraphs(sample)
+    assert len(paras) >= 2
+
+    sents = split_sentences("Dr. Smith tested v2.5 in O(n log n) time. It succeeded cleanly!")
+    assert len(sents) == 2
+
+    blocks = parse_structured_blocks(sample)
+    kinds = [b.kind for b in blocks]
+    assert "heading" in kinds or "subheading" in kinds
+    assert "bullet_list" in kinds
+    assert "numbered_list" in kinds
+    assert "paragraph" in kinds
+
+
+def test_scanned_pdf_uses_local_tesseract_ocr_when_available(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pytesseract
+    import modules.pdf_processor as pdf_mod
+
+    scanned_bytes = _build_scanned_image_pdf_bytes(tmp_path)
+    fake_tesseract = tmp_path / "tesseract.exe"
+    fake_tesseract.write_text("stub", encoding="utf-8")
+
+    monkeypatch.setattr(pdf_mod, "_find_tesseract_cmd", lambda: str(fake_tesseract))
+    monkeypatch.setattr(
+        pytesseract,
+        "image_to_string",
+        lambda img: (
+            "1. Optical Character Recognition\n"
+            "OCR refers to the mechanical or electronic conversion of scanned images of text into machine-encoded text."
+        ),
+    )
+
+    result = process_pdf(scanned_bytes, filename="ocr_enabled.pdf")
+    assert result.report.status == "completed"
+    assert "Optical Character Recognition" in result.extraction.cleaned_text
+    assert result.report.chunk_count >= 1
+    assert any("Tesseract OCR" in w for w in result.report.warnings)
+
+
+def test_scanned_pdf_reports_ocr_unavailable_without_llm_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import modules.pdf_processor as pdf_mod
+
+    monkeypatch.setattr(pdf_mod, "_find_tesseract_cmd", lambda: None)
+    scanned_bytes = _build_scanned_image_pdf_bytes(tmp_path)
+    result = process_pdf(scanned_bytes, filename="no_tesseract.pdf")
+    assert result.report.status == "requires_ocr"
+    assert any("OCR" in w for w in result.report.warnings)

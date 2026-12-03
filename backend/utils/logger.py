@@ -25,7 +25,7 @@ _SENSITIVE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         r"\1[REDACTED]",
     ),
     (
-        re.compile(r"\b(sk-[A-Za-z0-9_\-]{8,}|AIza[A-Za-z0-9_\-]{12,})\b"),
+        re.compile(r"\b(sk-[A-Za-z0-9_\-]{8,}|AIza[A-Za-z0-9_\-]{12,}|rzp_(?:live|test)_[A-Za-z0-9]{6,})\b"),
         "[REDACTED_KEY]",
     ),
 )

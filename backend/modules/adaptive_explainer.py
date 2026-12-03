@@ -154,6 +154,7 @@ def generate_adaptive_explanation(
     style: ExplanationStyle,
     *,
     target_difficulty: Optional[DifficultyTarget] = None,
+    language_instruction: Optional[str] = None,
     ai_engine: Optional[GeminiAIEngine] = None,
     settings: Optional[Settings] = None,
     max_malformed_retries: Optional[int] = None,
@@ -199,6 +200,11 @@ def generate_adaptive_explanation(
         .replace("{target_difficulty}", resolved_difficulty)
         .replace("{concept_json}", json.dumps(concept_payload, indent=2))
     )
+    if language_instruction:
+        prompt = (
+            f"{prompt}\n\nLANGUAGE REQUIREMENT:\n{language_instruction} "
+            "(Keep all JSON field keys and numeric `source_pages` exact; keep `grounded_evidence` verbatim from concept source)."
+        )
 
     engine = ai_engine or GeminiAIEngine(settings=active_settings)
     gen_result = engine.generate_text(

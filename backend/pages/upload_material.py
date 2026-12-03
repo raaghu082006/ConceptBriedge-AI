@@ -59,7 +59,7 @@ def _render_status_badge(status: str) -> None:
     elif status == "requires_ocr":
         st.warning(
             "Status: **requires_ocr** — Insufficient extractable text detected. "
-            "This PDF appears to be scanned/image-only, and OCR is not supported in this phase."
+            "This PDF appears scanned/image-only and requires local Tesseract OCR (or a text-based PDF)."
         )
     elif status == "failed":
         st.error("Status: **failed** — Document processing failed.")
@@ -303,7 +303,7 @@ def render_upload_material_page() -> None:
                         elif report.status == "requires_ocr":
                             st.warning(
                                 f"Saved **{report.original_filename}**, but insufficient extractable "
-                                "text was found (status: `requires_ocr`). OCR is not supported in this phase."
+                                "text was found (status: `requires_ocr`). Local Tesseract OCR could not extract text or is not installed."
                             )
                     except PDFValidationError as exc:
                         st.error(f"PDF validation failed: {exc}")

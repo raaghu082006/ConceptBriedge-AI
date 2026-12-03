@@ -90,6 +90,32 @@ class Settings(BaseSettings):
     )
     max_api_request_bytes: int = Field(default=30 * 1024 * 1024, ge=1024)
 
+    # Subscription, Free Trial & Razorpay Payment Configuration
+    trial_days: int = Field(default=15, ge=1, le=90)
+    subscription_cancellation_policy: Literal["period_end", "immediate"] = Field(
+        default="period_end"
+    )
+    basic_plan_price_inr: int = Field(default=299, ge=0)
+    pro_plan_price_inr: int = Field(default=699, ge=0)
+    razorpay_key_id: Optional[str] = Field(default=None)
+    razorpay_key_secret: Optional[str] = Field(default=None, repr=False)
+    razorpay_webhook_secret: Optional[str] = Field(default=None, repr=False)
+    razorpay_mode: Literal["test", "live"] = Field(default="test")
+    tax_rate_percent: float = Field(default=0.0, ge=0.0, le=50.0)
+    payment_sandbox_mode: bool = Field(default=False)
+
+    # Configurable Multilingual Text-to-Speech (Hindi / Kannada / Indian English)
+    tts_provider: Literal["none", "google_cloud", "custom_http"] = Field(default="none")
+    google_application_credentials: Optional[Path] = Field(default=None)
+    google_cloud_project: Optional[str] = Field(default=None)
+    tts_api_key: Optional[str] = Field(default=None, repr=False)
+    tts_custom_endpoint: Optional[str] = Field(default=None)
+    tts_default_language: str = Field(default="kn-IN")
+    tts_voice_en_in: str = Field(default="en-IN-Standard-A")
+    tts_voice_hi_in: str = Field(default="hi-IN-Standard-A")
+    tts_voice_kn_in: str = Field(default="kn-IN-Standard-A")
+    tts_cache_dir: Path = Field(default=Path("data/tts_cache"))
+
     @field_validator("app_name")
     @classmethod
     def validate_app_name(cls, value: str) -> str:
@@ -105,7 +131,19 @@ class Settings(BaseSettings):
             return value.strip().lower()
         return str(value)
 
-    @field_validator("llm_provider", "llm_api_key", "llm_model", "auth_secret_key", mode="before")
+    @field_validator(
+        "llm_provider",
+        "llm_api_key",
+        "llm_model",
+        "auth_secret_key",
+        "razorpay_key_id",
+        "razorpay_key_secret",
+        "razorpay_webhook_secret",
+        "google_cloud_project",
+        "tts_api_key",
+        "tts_custom_endpoint",
+        mode="before",
+    )
     @classmethod
     def normalize_optional_str(cls, value: Any) -> Optional[str]:
         return _empty_to_none(value)
@@ -141,7 +179,7 @@ class Settings(BaseSettings):
         cleaned = _empty_to_none(value)
         return str(cleaned) if cleaned else "gemini-embedding-001"
 
-    @field_validator("database_path", "upload_dir", "log_dir", mode="before")
+    @field_validator("database_path", "upload_dir", "log_dir", "tts_cache_dir", mode="before")
     @classmethod
     def validate_non_empty_path(cls, value: Any) -> Path:
         if value is None or (isinstance(value, str) and not value.strip()):
@@ -157,6 +195,15 @@ class Settings(BaseSettings):
             self.upload_dir = (PROJECT_ROOT / self.upload_dir).resolve()
         if not self.log_dir.is_absolute():
             self.log_dir = (PROJECT_ROOT / self.log_dir).resolve()
+        if not self.tts_cache_dir.is_absolute():
+            self.tts_cache_dir = (PROJECT_ROOT / self.tts_cache_dir).resolve()
+        if (
+            self.google_application_credentials is not None
+            and not self.google_application_credentials.is_absolute()
+        ):
+            self.google_application_credentials = (
+                PROJECT_ROOT / self.google_application_credentials
+            ).resolve()
 
         if str(self.database_path).endswith(os.sep) or self.database_path.is_dir():
             raise ValueError("DATABASE_PATH must point to a SQLite file, not a directory.")
@@ -189,6 +236,22 @@ class Settings(BaseSettings):
     def is_llm_configured(self) -> bool:
         return bool(self.llm_provider and self.llm_api_key and self.llm_model)
 
+    @property
+    def is_razorpay_configured(self) -> bool:
+        return bool(self.razorpay_key_id and self.razorpay_key_secret)
+
+    @property
+    def is_tts_configured(self) -> bool:
+        if self.tts_provider == "google_cloud":
+            creds_file_ok = bool(
+                self.google_application_credentials is not None
+                and self.google_application_credentials.is_file()
+            )
+            return creds_file_ok or bool(self.tts_api_key)
+        if self.tts_provider == "custom_http":
+            return bool(self.tts_custom_endpoint)
+        return False
+
     def ensure_directories(self) -> dict[str, Path]:
         """Create required runtime directories (data, uploads, logs) safely."""
         directories = {
@@ -219,6 +282,16 @@ class Settings(BaseSettings):
             "embedding_model": self.embedding_model,
             "llm_api_key": "configured" if self.llm_api_key else "not_set",
             "auth_secret_key": "configured" if self.auth_secret_key else "runtime_ephemeral",
+            "razorpay_configured": self.is_razorpay_configured,
+            "razorpay_mode": self.razorpay_mode,
+            "payment_sandbox_mode": self.payment_sandbox_mode and self.app_env != "production",
+            "tts_provider": self.tts_provider,
+            "tts_configured": self.is_tts_configured,
+            "tts_voices": {
+                "en-IN": self.tts_voice_en_in,
+                "hi-IN": self.tts_voice_hi_in,
+                "kn-IN": self.tts_voice_kn_in,
+            },
             "cors_allowed_origins_count": len(self.cors_allowed_origins),
             "api_timeout_seconds": self.api_timeout_seconds,
         }

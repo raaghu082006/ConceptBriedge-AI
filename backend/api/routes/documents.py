@@ -182,7 +182,7 @@ def delete_owned_document(
 @router.post(
     "/{document_id}/process",
     response_model=DocumentProcessResponse,
-    summary="Extract concepts and/or index semantic embeddings for an owned document",
+    summary="Extract concepts locally and/or index semantic embeddings for an owned document",
 )
 def process_owned_document(
     document_id: int,
@@ -191,7 +191,7 @@ def process_owned_document(
     db_path: Path = Depends(get_db_path),
     ai_engine: GeminiAIEngine = Depends(get_ai_engine),
 ) -> DocumentProcessResponse:
-    """Run Gemini concept extraction and/or incremental chunk embedding indexing on a document."""
+    """Run local rule-based concept extraction and/or optional chunk embedding indexing."""
     require_owned_document(document_id, ctx.student_id, db_path=db_path)
 
     warnings: list[str] = []
@@ -202,7 +202,6 @@ def process_owned_document(
     if payload.extract_concepts:
         ext_report = extract_concepts_from_document(
             document_id,
-            ai_engine=ai_engine,
             settings=ctx.settings,
             db_path=db_path,
         )

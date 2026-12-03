@@ -20,14 +20,20 @@ from api.dependencies import get_api_settings
 from api.middleware import SecurityAndSizeMiddleware
 from api.routes import (
     analytics,
+    assessments,
     auth,
     concepts,
     dashboard,
     documents,
     learning_assistant,
+    materials,
     practice,
     quizzes,
     study_planner,
+    subjects,
+    subscription,
+    tutor,
+    voice,
 )
 from api.schemas.common import HealthResponse
 from config.settings import Settings, get_settings
@@ -111,7 +117,12 @@ def create_app(settings_provider: Optional[Callable[[], Settings]] = None) -> Fa
         allow_origins=list(cfg.cors_allowed_origins),
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "Accept"],
+        allow_headers=["Authorization", "Content-Type", "Accept", "X-Requested-With"],
+        expose_headers=[
+            "X-ConceptBridge-Language",
+            "X-ConceptBridge-Voice",
+            "X-ConceptBridge-Audio-Format",
+        ],
     )
     application.add_middleware(
         SecurityAndSizeMiddleware,
@@ -230,6 +241,12 @@ def create_app(settings_provider: Optional[Callable[[], Settings]] = None) -> Fa
     application.include_router(analytics.router)
     application.include_router(learning_assistant.router)
     application.include_router(study_planner.router)
+    application.include_router(subjects.router)
+    application.include_router(materials.router)
+    application.include_router(tutor.router)
+    application.include_router(assessments.router)
+    application.include_router(subscription.router)
+    application.include_router(voice.router)
 
     return application
 

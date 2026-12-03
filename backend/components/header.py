@@ -60,13 +60,13 @@ def render_page_header(
         settings = get_settings()
         if settings.is_llm_configured:
             st.caption(
-                f"AI Status: **[READY]** Gemini (`{settings.llm_model}` · Embeddings: `{settings.embedding_model}`)"
+                f"PDF Extraction: **Local Active** · AI Tutor/Quiz: **Gemini** (`{settings.llm_model}`)"
             )
         else:
             msg = ai_offline_message or (
-                "Gemini API credentials are not configured in `.env`. AI generation requires `LLM_API_KEY`."
+                "Local PDF extraction is active, while Gemini tutor/quiz features require `LLM_API_KEY` in `.env`."
             )
-            st.warning(f"[AI OFFLINE] {msg}")
+            st.warning(f"[AI TUTOR OFFLINE] {msg}")
 
 
 def format_status_label(status: str) -> str:

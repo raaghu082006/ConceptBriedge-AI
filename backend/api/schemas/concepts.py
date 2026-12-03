@@ -28,6 +28,7 @@ class ConceptSummary(BaseModel):
 class ConceptExplainRequest(BaseModel):
     style: str = Field(default="Simple Explanation", min_length=2, max_length=80)
     target_difficulty: Optional[Literal["Beginner", "Intermediate", "Advanced"]] = None
+    language: Optional[str] = None
 
 
 class ConceptExplainResponse(BaseModel):

@@ -12,6 +12,7 @@ from api.dependencies import (
     get_ai_engine,
     get_current_auth_context,
     get_db_path,
+    require_active_subscription,
     require_owned_document,
     require_owned_quiz,
 )
@@ -87,7 +88,7 @@ def _evaluation_to_response(res) -> QuizResultsResponse:
 )
 def generate_quiz(
     payload: QuizGenerateRequest,
-    ctx: AuthenticatedContext = Depends(get_current_auth_context),
+    ctx: AuthenticatedContext = Depends(require_active_subscription),
     db_path: Path = Depends(get_db_path),
     ai_engine: GeminiAIEngine = Depends(get_ai_engine),
 ) -> QuizDetailPublic:

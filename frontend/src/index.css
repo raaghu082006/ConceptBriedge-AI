@@ -1,0 +1,141 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --cb-bg-main: #f3f5f8;
+  --cb-bg-secondary: #e8edf2;
+  --cb-bg-card: #ffffff;
+  --cb-steel: #536273;
+  --cb-silver: #64748b;
+  --cb-text-primary: #171b21;
+  --cb-text-secondary: #4a5565;
+  --cb-border: #d0d7e0;
+  --cb-accent-teal: #19997c;
+  --cb-accent-teal-hover: #148067;
+}
+
+html.dark {
+  --cb-bg-main: #171b21;
+  --cb-bg-secondary: #20262e;
+  --cb-bg-card: #252d37;
+  --cb-steel: #536273;
+  --cb-silver: #a8b5c4;
+  --cb-text-primary: #f0f3f6;
+  --cb-text-secondary: #a3adba;
+  --cb-border: #394553;
+  --cb-accent-teal: #35bfa0;
+  --cb-accent-teal-hover: #47d1b2;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--cb-bg-main);
+    color: var(--cb-text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    color-scheme: light;
+  }
+
+  html.dark {
+    background-color: #171b21;
+    color: #f0f3f6;
+    color-scheme: dark;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Midnight Charcoal + Cool Steel + Silver surface utilities */
+.cb-neural-grid {
+  background-color: #f3f5f8;
+  background-image:
+    radial-gradient(circle at 18% 12%, rgba(83, 98, 115, 0.08), transparent 44%),
+    radial-gradient(circle at 82% 18%, rgba(168, 181, 196, 0.12), transparent 40%),
+    radial-gradient(circle at 55% 88%, rgba(83, 98, 115, 0.06), transparent 48%);
+}
+
+html.dark .cb-neural-grid {
+  background-color: #171b21;
+  background-image:
+    radial-gradient(circle at 16% 12%, rgba(83, 98, 115, 0.22), transparent 46%),
+    radial-gradient(circle at 84% 16%, rgba(168, 181, 196, 0.10), transparent 42%),
+    radial-gradient(circle at 52% 90%, rgba(32, 38, 46, 0.65), transparent 52%);
+}
+
+.cb-glass-panel {
+  background: rgba(255, 255, 255, 0.90);
+  border-color: #d0d7e0;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+html.dark .cb-glass-panel {
+  background: linear-gradient(155deg, rgba(37, 45, 55, 0.90), rgba(32, 38, 46, 0.86));
+  border-color: #394553;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.cb-steel-card {
+  background: #ffffff;
+  border: 1px solid #d0d7e0;
+  box-shadow: 0 8px 24px -12px rgba(23, 27, 33, 0.12);
+}
+
+html.dark .cb-steel-card {
+  background: linear-gradient(160deg, rgba(37, 45, 55, 0.94) 0%, rgba(32, 38, 46, 0.96) 100%);
+  border: 1px solid #394553;
+  box-shadow:
+    0 12px 30px -14px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(168, 181, 196, 0.08);
+}
+
+/* Custom sleek dark scrollbar */
+html.dark ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: #171b21;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: #394553;
+  border-radius: 9999px;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #536273;
+}
+
+/* Honor explicit reduced motion preference or OS media query */
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

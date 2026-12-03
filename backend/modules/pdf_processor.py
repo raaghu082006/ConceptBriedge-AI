@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import io
+import os
 import re
+import shutil
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, BinaryIO, Optional, Union
+from typing import Any, BinaryIO, Literal, Optional, Union
 
 import pymupdf as fitz
 from pydantic import BaseModel, Field
@@ -135,6 +138,13 @@ class ProcessedDocumentResult(BaseModel):
     extraction: PDFTextExtraction
     chunks: list[TextChunk]
     report: DocumentProcessingReport
+
+
+class TextStructureBlock(BaseModel):
+    kind: Literal["heading", "subheading", "bullet_list", "numbered_list", "paragraph"]
+    text: str
+    section_title: Optional[str] = None
+    page_number: int = 1
 
 
 # ---------------------------------------------------------------------------
@@ -477,8 +487,8 @@ def extract_page_text(
 
 
 def _detect_repeated_edge_lines(raw_pages: list[str]) -> tuple[set[str], set[str]]:
-    """Detect short header/footer lines repeated across most pages of a multi-page PDF."""
-    if len(raw_pages) < 3:
+    """Detect short header/footer lines repeated across pages of a multi-page PDF."""
+    if len(raw_pages) < 2:
         return set(), set()
 
     first_lines: list[str] = []
@@ -492,10 +502,265 @@ def _detect_repeated_edge_lines(raw_pages: list[str]) -> tuple[set[str], set[str
         if len(lines) > 1 and len(lines[-1]) <= 100:
             last_lines.append(lines[-1])
 
-    threshold = max(3, int(len(raw_pages) * 0.6))
+    threshold = 2 if len(raw_pages) == 2 else max(3, int(len(raw_pages) * 0.6))
     headers = {line for line, count in Counter(first_lines).items() if count >= threshold}
     footers = {line for line, count in Counter(last_lines).items() if count >= threshold}
     return headers, footers
+
+
+_ABBREV_RE = re.compile(
+    r"\b(?:e\.g|i\.e|vs|etc|Dr|Prof|Fig|Eq|Sec|Ch|No|Vol|approx)\.",
+    re.IGNORECASE,
+)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9(\"\'])")
+_BULLET_LINE_RE = re.compile(r"^\s*(?:[-*•▪◦‣])\s+(.+)$")
+_NUMBERED_ITEM_RE = re.compile(r"^\s*(?:\d+[.)]|\([a-zA-Z0-9]+\))\s+(.+)$")
+_EXPLICIT_HEADING_RE = re.compile(
+    r"^(?:#{1,6}\s+.+|(?:chapter|unit|module|section|part)\s+\d+(?:\.\d+)*[:.\- ]+.+|\d+(?:\.\d+)*\s+[A-Z][A-Za-z0-9 ,:&/\-]{2,80})$",
+    re.IGNORECASE,
+)
+
+
+def split_paragraphs(text: str) -> list[str]:
+    """Split cleaned text into non-empty paragraphs."""
+    if not text or not text.strip():
+        return []
+    return [p.strip() for p in re.split(r"\n{2,}", text.strip()) if p.strip()]
+
+
+def split_sentences(text: str) -> list[str]:
+    """Split paragraph text into clean sentences safely without external downloads."""
+    cleaned = " ".join((text or "").strip().split())
+    if not cleaned:
+        return []
+
+    # Protect common abbreviations before splitting
+    placeholders: dict[str, str] = {}
+
+    def _protect(match: re.Match[str]) -> str:
+        token = f"__ABBR_{len(placeholders)}__"
+        placeholders[token] = match.group(0)
+        return token
+
+    protected = _ABBREV_RE.sub(_protect, cleaned)
+    # Protect decimal numbers like 3.14
+    protected = re.sub(r"(?<=\d)\.(?=\d)", "__DOT__", protected)
+    raw_sents = _SENTENCE_SPLIT_RE.split(protected)
+
+    sentences: list[str] = []
+    for s in raw_sents:
+        restored = s.replace("__DOT__", ".")
+        for k, v in placeholders.items():
+            restored = restored.replace(k, v)
+        restored = restored.strip()
+        if restored:
+            sentences.append(restored)
+    return sentences
+
+
+def _classify_line_heading(line: str) -> Optional[Literal["heading", "subheading"]]:
+    stripped = line.strip()
+    if not stripped or len(stripped) > 100:
+        return None
+    if stripped.endswith((".", "!", "?", ";", ",")):
+        return None
+    if _BULLET_LINE_RE.match(stripped) or _NUMBERED_ITEM_RE.match(stripped):
+        return None
+    if re.match(r"^#{1,2}\s+", stripped) or re.match(r"^(?:chapter|unit|module|part)\s+\d+", stripped, re.I):
+        return "heading"
+    if re.match(r"^#{3,6}\s+", stripped) or re.match(r"^(?:section|\d+\.\d+)\s+", stripped, re.I):
+        return "subheading"
+    if _EXPLICIT_HEADING_RE.match(stripped):
+        return "heading"
+    words = stripped.split()
+    if 1 <= len(words) <= 9:
+        if stripped.isupper() and any(ch.isalpha() for ch in stripped):
+            return "heading"
+        alpha_words = [w for w in words if any(ch.isalpha() for ch in w)]
+        if alpha_words and sum(1 for w in alpha_words if w[0].isupper()) >= max(1, len(alpha_words) - 1):
+            # Avoid classifying short definition lines containing ' is ' / ' refers to ' as headings
+            low = f" {stripped.lower()} "
+            if not any(verb in low for verb in (" is ", " are ", " refers to ", " means ", " defined as ")):
+                return "subheading"
+    return None
+
+
+def parse_structured_blocks(
+    source: Union[list[PageContent], str],
+) -> list[TextStructureBlock]:
+    """Identify headings, subheadings, bullet/numbered lists, and paragraphs with page metadata."""
+    page_items: list[tuple[int, str]]
+    if isinstance(source, str):
+        page_items = [(1, source)]
+    else:
+        page_items = [(int(p.page_number), str(p.text or "")) for p in source if str(p.text or "").strip()]
+
+    blocks: list[TextStructureBlock] = []
+    current_section: Optional[str] = None
+
+    for page_num, page_text in page_items:
+        for para in split_paragraphs(page_text):
+            lines = [ln.rstrip() for ln in para.splitlines() if ln.strip()]
+            if not lines:
+                continue
+
+            # Single-line or multi-line heading check at paragraph start
+            first_heading = _classify_line_heading(lines[0])
+            if first_heading is not None and len(lines) == 1:
+                clean_title = re.sub(r"^#{1,6}\s+", "", lines[0]).strip().rstrip(":")
+                current_section = clean_title
+                blocks.append(
+                    TextStructureBlock(
+                        kind=first_heading,
+                        text=clean_title,
+                        section_title=clean_title,
+                        page_number=page_num,
+                    )
+                )
+                continue
+
+            if first_heading is not None and len(lines) > 1:
+                clean_title = re.sub(r"^#{1,6}\s+", "", lines[0]).strip().rstrip(":")
+                current_section = clean_title
+                blocks.append(
+                    TextStructureBlock(
+                        kind=first_heading,
+                        text=clean_title,
+                        section_title=clean_title,
+                        page_number=page_num,
+                    )
+                )
+                lines = lines[1:]
+
+            # Group remaining lines into contiguous bullet runs, numbered runs, or prose paragraphs
+            groups: list[tuple[Literal["bullet_list", "numbered_list", "paragraph"], list[str]]] = []
+            for ln in lines:
+                b_match = _BULLET_LINE_RE.match(ln)
+                n_match = _NUMBERED_ITEM_RE.match(ln)
+                if b_match:
+                    g_kind: Literal["bullet_list", "numbered_list", "paragraph"] = "bullet_list"
+                    g_text = b_match.group(1).strip()
+                elif n_match:
+                    g_kind = "numbered_list"
+                    g_text = n_match.group(1).strip()
+                else:
+                    g_kind = "paragraph"
+                    g_text = ln.strip()
+                if not g_text:
+                    continue
+                if groups and groups[-1][0] == g_kind:
+                    groups[-1][1].append(g_text)
+                else:
+                    groups.append((g_kind, [g_text]))
+
+            for g_kind, items in groups:
+                if g_kind == "bullet_list":
+                    text_out = "\n".join(f"- {item}" for item in items)
+                elif g_kind == "numbered_list":
+                    text_out = "\n".join(f"{i}. {item}" for i, item in enumerate(items, 1))
+                else:
+                    text_out = " ".join(items).strip()
+                if text_out:
+                    blocks.append(
+                        TextStructureBlock(
+                            kind=g_kind,
+                            text=text_out,
+                            section_title=current_section,
+                            page_number=page_num,
+                        )
+                    )
+
+    return blocks
+
+
+def _find_tesseract_cmd() -> Optional[str]:
+    """Locate a local Tesseract OCR binary if installed on the machine."""
+    which_cmd = shutil.which("tesseract")
+    if which_cmd:
+        return which_cmd
+    for candidate in (
+        Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
+        Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
+        Path("/usr/bin/tesseract"),
+        Path("/usr/local/bin/tesseract"),
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def is_tesseract_available() -> bool:
+    """Return True when both pytesseract and a system Tesseract binary are available."""
+    try:
+        import pytesseract  # noqa: F401
+        from PIL import Image  # noqa: F401
+    except ImportError:
+        return False
+    return _find_tesseract_cmd() is not None
+
+
+def run_ocr_on_pdf_pages(
+    data: bytes,
+    *,
+    filename: str,
+    clean: bool = True,
+) -> Optional[PDFTextExtraction]:
+    """Attempt local Tesseract OCR across rendered PDF pages if Tesseract is installed."""
+    cmd = _find_tesseract_cmd()
+    if cmd is None:
+        return None
+    try:
+        import pytesseract
+        from PIL import Image
+    except ImportError:
+        return None
+
+    pytesseract.pytesseract.tesseract_cmd = cmd
+    doc = _open_fitz_document(data)
+    raw_pages: list[str] = []
+    try:
+        for i in range(doc.page_count):
+            pix = doc[i].get_pixmap(dpi=220)
+            img = Image.open(io.BytesIO(pix.tobytes("png")))
+            txt = pytesseract.image_to_string(img) or ""
+            raw_pages.append(txt)
+    finally:
+        doc.close()
+
+    repeated_headers, repeated_footers = (
+        _detect_repeated_edge_lines(raw_pages) if clean else (set(), set())
+    )
+    pages: list[PageContent] = []
+    for idx, raw_text in enumerate(raw_pages, start=1):
+        cleaned = (
+            clean_extracted_text(
+                raw_text,
+                repeated_headers=repeated_headers,
+                repeated_footers=repeated_footers,
+            )
+            if clean
+            else raw_text.strip()
+        )
+        is_empty = len(cleaned.strip()) == 0
+        pages.append(
+            PageContent(
+                page_number=idx,
+                raw_text=raw_text,
+                text=cleaned,
+                char_count=len(cleaned),
+                is_empty=is_empty,
+            )
+        )
+    non_empty_pages = [p for p in pages if not p.is_empty]
+    return PDFTextExtraction(
+        document=filename,
+        total_pages=len(pages),
+        processed_pages=len(non_empty_pages),
+        empty_pages=len(pages) - len(non_empty_pages),
+        pages=pages,
+        raw_text="\n\n".join(p.raw_text.strip() for p in pages if p.raw_text.strip()),
+        cleaned_text="\n\n".join(p.text for p in non_empty_pages),
+    )
 
 
 def extract_pdf_text(
@@ -743,8 +1008,9 @@ def process_pdf(
     chunk_overlap: Optional[int] = None,
     max_size_bytes: Optional[int] = None,
     max_pages: Optional[int] = None,
+    enable_ocr: bool = True,
 ) -> ProcessedDocumentResult:
-    """Validate, extract metadata and text, detect scanned PDFs, and chunk content."""
+    """Validate, extract metadata and text (with optional local Tesseract OCR), and chunk content."""
     settings = get_settings()
     data, detected_name = _read_pdf_source(file_source, filename=filename)
     validation = validate_pdf(
@@ -760,17 +1026,31 @@ def process_pdf(
     warnings: list[str] = []
 
     if non_ws_chars < settings.min_extractable_chars or extraction.processed_pages == 0:
+        if enable_ocr and is_tesseract_available():
+            ocr_extraction = run_ocr_on_pdf_pages(
+                data, filename=validation.filename, clean=True
+            )
+            if (
+                ocr_extraction is not None
+                and len("".join(ocr_extraction.cleaned_text.split())) >= settings.min_extractable_chars
+            ):
+                extraction = ocr_extraction
+                non_ws_chars = len("".join(extraction.cleaned_text.split()))
+                warnings.append("Extracted readable text locally using Tesseract OCR.")
+
+    if non_ws_chars < settings.min_extractable_chars or extraction.processed_pages == 0:
         image_count = _count_pdf_images(data)
         status = "requires_ocr"
         if image_count > 0:
             warnings.append(
                 "This PDF appears to be scanned or image-only (detected embedded images with "
-                "insufficient extractable text). OCR is not supported in this phase."
+                "insufficient extractable text). Local Tesseract OCR is unavailable or could not "
+                "read text (OCR is not supported without Tesseract installed)."
             )
         else:
             warnings.append(
                 "Insufficient extractable text found in this PDF. If this is a scanned "
-                "document, OCR is not supported in this phase."
+                "document, OCR is not supported without local Tesseract installed."
             )
         chunks: list[TextChunk] = []
     else:

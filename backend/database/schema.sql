@@ -351,3 +351,125 @@ CREATE TABLE IF NOT EXISTS auth_revoked_tokens (
 );
 
 CREATE INDEX IF NOT EXISTS idx_auth_revoked_tokens_jti ON auth_revoked_tokens(jti);
+
+-- 17. Subjects (React Workspace Container Scoped to Student)
+CREATE TABLE IF NOT EXISTS subjects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+    category TEXT NOT NULL DEFAULT 'Independent Learning',
+    level TEXT NOT NULL DEFAULT 'Undergraduate',
+    description TEXT NOT NULL DEFAULT '',
+    pedagogy_focus TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_subjects_student_id ON subjects(student_id);
+
+-- 18. Subject Chapters (Mapped to Documents & Concepts)
+CREATE TABLE IF NOT EXISTS chapters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject_id INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    document_id INTEGER,
+    title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+    sort_order INTEGER NOT NULL DEFAULT 1,
+    topics_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(topics_json)),
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    FOREIGN KEY (document_id) REFERENCES uploaded_documents(id) ON DELETE SET NULL ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_chapters_subject_id ON chapters(subject_id);
+CREATE INDEX IF NOT EXISTS idx_chapters_student_id ON chapters(student_id);
+
+-- 19. Student Subscriptions & 15-Day Free Trial Tracking
+CREATE TABLE IF NOT EXISTS student_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL UNIQUE,
+    plan_code TEXT NOT NULL DEFAULT 'free_trial'
+        CHECK (plan_code IN ('free_trial', 'student_basic', 'student_pro', 'demo')),
+    status TEXT NOT NULL DEFAULT 'trialing'
+        CHECK (status IN ('trialing', 'active', 'cancelled', 'expired', 'demo')),
+    trial_started_at TEXT,
+    trial_expires_at TEXT,
+    trial_consumed INTEGER NOT NULL DEFAULT 0 CHECK (trial_consumed IN (0, 1)),
+    current_period_start TEXT,
+    current_period_end TEXT,
+    cancel_at_period_end INTEGER NOT NULL DEFAULT 0 CHECK (cancel_at_period_end IN (0, 1)),
+    cancelled_at TEXT,
+    cancellation_policy TEXT NOT NULL DEFAULT 'period_end'
+        CHECK (cancellation_policy IN ('period_end', 'immediate')),
+    provider TEXT NOT NULL DEFAULT 'system',
+    provider_subscription_id TEXT,
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_student_subscriptions_student_id ON student_subscriptions(student_id);
+
+-- 20. Canonical Email Trial Claims (Anti-Abuse Against Unlimited Repeated Free Trials)
+CREATE TABLE IF NOT EXISTS trial_claims (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    canonical_email TEXT NOT NULL UNIQUE CHECK (length(trim(canonical_email)) > 0),
+    student_id INTEGER,
+    claimed_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE SET NULL ON UPDATE CASCADE
+);
+
+-- 21. Backend-Created Payment Orders (Razorpay / Sandbox)
+CREATE TABLE IF NOT EXISTS payment_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    plan_code TEXT NOT NULL CHECK (plan_code IN ('student_basic', 'student_pro')),
+    provider TEXT NOT NULL DEFAULT 'razorpay',
+    provider_order_id TEXT NOT NULL UNIQUE,
+    amount_paise INTEGER NOT NULL CHECK (amount_paise >= 0),
+    currency TEXT NOT NULL DEFAULT 'INR',
+    status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'paid', 'failed', 'cancelled')),
+    receipt TEXT NOT NULL,
+    is_sandbox INTEGER NOT NULL DEFAULT 0 CHECK (is_sandbox IN (0, 1)),
+    failure_reason TEXT,
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_orders_student_id ON payment_orders(student_id);
+
+-- 22. Verified Payment Transactions & Billing History
+CREATE TABLE IF NOT EXISTS payment_transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    order_id INTEGER NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'razorpay',
+    provider_order_id TEXT NOT NULL,
+    provider_payment_id TEXT NOT NULL UNIQUE,
+    signature_verified INTEGER NOT NULL DEFAULT 0 CHECK (signature_verified IN (0, 1)),
+    amount_paise INTEGER NOT NULL CHECK (amount_paise >= 0),
+    currency TEXT NOT NULL DEFAULT 'INR',
+    status TEXT NOT NULL DEFAULT 'captured' CHECK (status IN ('captured', 'failed', 'refunded')),
+    method TEXT NOT NULL DEFAULT 'online',
+    failure_reason TEXT,
+    raw_event_type TEXT NOT NULL DEFAULT 'checkout.verified',
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    FOREIGN KEY (order_id) REFERENCES payment_orders(id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_student_id ON payment_transactions(student_id);
+
+-- 23. Idempotent Webhook Event Deduplication Log
+CREATE TABLE IF NOT EXISTS payment_webhook_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL UNIQUE CHECK (length(trim(event_id)) > 0),
+    event_type TEXT NOT NULL,
+    provider_order_id TEXT,
+    provider_payment_id TEXT,
+    payload_hash TEXT NOT NULL,
+    processed_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
+);

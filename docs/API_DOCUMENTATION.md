@@ -33,7 +33,7 @@
     "status": "ok",
     "app_name": "ConceptBridge AI",
     "database_valid": true,
-    "tables_count": 17,
+    "tables_count": 24,
     "ai_configured": true,
     "llm_model": "gemini-3.5-flash-lite",
     "embedding_model": "gemini-embedding-001"
@@ -166,7 +166,7 @@
   ```json
   {
     "extract_concepts": true,
-    "index_embeddings": true
+    "index_embeddings": false
   }
   ```
 - **Response (`200 OK`):**
@@ -176,14 +176,14 @@
     "concept_extraction_status": "completed",
     "concepts_saved": 5,
     "concepts_rejected": 0,
-    "embedding_total_chunks": 4,
-    "embedding_newly_indexed": 4,
+    "embedding_total_chunks": 0,
+    "embedding_newly_indexed": 0,
     "embedding_skipped_existing": 0,
     "embedding_failed_chunks": 0,
     "warnings": []
   }
   ```
-- **Errors:** `403 Forbidden`, `404 Not Found`, `429 Too Many Requests`, `502 Bad Gateway` / `503 Service Unavailable` (Gemini failures).
+- **Errors:** `403 Forbidden`, `404 Not Found` (`extract_concepts` runs 100% locally via rule-based extraction; `429`/`502`/`503` apply only when `index_embeddings: true` invokes Gemini embeddings).
 
 ---
 
@@ -377,3 +377,53 @@ All endpoints accept optional query parameter `?date_range=7d|30d|90d|all` (defa
 ### `DELETE /api/study-plans/{plan_id}`
 - **Auth Required:** Yes
 - **Response (`200 OK`):** `{ "message": "Study plan 1 deleted successfully.", "success": true }`
+
+---
+
+## 11. React Frontend Workspace Compatibility Endpoints
+
+All routes below reuse the Python SQLite schema, PyMuPDF PDF processor, Gemini engine, Phase 5 quiz evaluator, Phase 6 gap/recommender modules, and Phase 8/9 hybrid retrieval assistant, authenticating via either `Authorization: Bearer <token>` or HttpOnly `cb_session` cookie (requiring `X-Requested-With: ConceptBridgeAI` or trusted same-origin on mutations).
+
+- `POST /api/auth/demo` → Ensures isolated demo student (`alex.chen@university.edu`) with preloaded sample SQLite subjects, concepts, and sample assessment; sets `cb_session` cookie and returns `{ user, token, access_token, subjects }`.
+- `POST /api/auth/forgot-password` → Returns honest email-recovery configuration status (`{ ok: false, recoveryConfigured: false, message }`) when automated SMTP recovery is not configured on this local server.
+- `PUT /api/auth/language` (and `PATCH /api/auth/language`) → Persists student language onboarding selection (`{ "language": "english" | "hindi" | "kannada" }`) to `students.preferred_language` and sets `students.language_onboarded_at` → `{ ok: true, preferredLanguage, languageOnboarded, user }`.
+- `GET /api/dashboard/metrics` → Returns live student dashboard telemetry from SQLite (`studyStreakDays`, `learningMinutesTotal`, `todayActionsCount`, `todayMinutes`, `weeklyLearningChart`, `recentActivity`, `revisionHistory`).
+- `GET /api/subjects` → Returns `{ subjects }` (`Subject[]`) owned by the caller.
+- `POST /api/subjects` → Creates a new subject (`{ name, category, level, description, pedagogyFocus }`) → `201 { subject }`.
+- `PATCH /api/subjects/{subject_id}` → Updates subject metadata (`{ name, category, level, description }`) → `{ subject }`.
+- `DELETE /api/subjects/{subject_id}` → Cascades deletion across owned subject chapters, documents, chunks, embeddings, concepts, chats, and quizzes → `{ ok: true, success: true }`.
+- `GET /api/subjects/{subject_id}/materials` → Returns `{ materials }` for an owned subject.
+- `DELETE /api/subjects/{subject_id}/materials/{material_id}` → Deletes an uploaded material (and cascades associated chapters/chunks/document-scoped concepts) from an owned subject → `{ ok: true, subject }`.
+- `POST /api/subjects/{subject_id}/concepts` → Adds a concept node to an owned subject → `201 { concept, subject }`.
+- `PATCH /api/subjects/{subject_id}/concepts/{concept_id}` → Updates `mastery`, `status`, `lastReviewedAt`, `nextRevisionAt`, `practiceCount`, `action`, and `note`, syncing `concept_performance`, `revision_history_json`, and `learning_progress` → `{ concept, subject }`.
+- `POST /api/revision/auto-schedule` → Persists `nextRevisionAt` dates exclusively for owned concepts → `{ ok: true, count }`.
+- `POST /api/revision/reschedule` → Updates `nextRevisionAt` for an owned concept and appends a `"rescheduled"` entry to `revision_history_json` → `{ ok: true, concept, subject }`.
+- `POST /api/materials/analyze` (alias `/api/analyze-material`) → Validates & extracts base64 `.pdf` (PyMuPDF + optional local Tesseract OCR), `.pptx` (`python-pptx`), `.ppt` (optional LibreOffice), `.png`/`.jpg`/`.jpeg` (Pillow + Tesseract OCR), or `.txt`/`.md`/pasted notes locally with zero LLM calls, detects SHA-256 duplicates, and runs rule-based extraction (`analyze_material_locally`) → `{ analysis, extractionMeta }`.
+- `POST /api/materials/confirm` → Saves document (`source_format`), chunks (`chunk_text`), chapters, extracted concepts (with keywords, key points, examples, importance scores, source pages/slides, evidence, prerequisite/related IDs) into SQLite with zero LLM calls → `201 { subject }`.
+- `POST /api/tutor` → Accepts `{ subjectId, message, mode, conceptId, chapterId, language }` and calls Phase 8/9 `ask_learning_assistant` (`HybridDocumentRetriever` + citation validation + prompt-injection protection) or concept-grounded `GeminiAIEngine` in the resolved `english` / `hindi` / `kannada` language, persisting turns into `chat_conversations` / `chat_messages` → `{ reply, userMessage, assistantMessage }`.
+- `POST /api/concepts/{concept_id}/explain` → Generates/retrieves adaptive concept explanation respecting optional `language` (`english`, `hindi`, `kannada`).
+- `POST /api/assessments/generate` (alias `/api/generate-assessment`) → Accepts `{ subjectId, chapterId, conceptId, mode, questionCount, difficulty, language }`, generates grounded MCQs, persists `quizzes` + `quiz_questions`, and returns `{ assessment: { id, title, questions } }` **with `correctIndex` and `explanation` strictly omitted pre-submission**.
+- `POST /api/assessments/submit` → Evaluates deterministically via `submit_quiz_and_evaluate` (`409` on duplicate submit), optionally records `timeTakenSeconds`, updates concept mastery/revision dates & `concept_performance`, diagnoses misconceptions/recommendations (respecting student `language`), and returns `{ assessment, subject }`.
+- `GET /api/assessments` → Lists completed assessment review summaries strictly owned by the authenticated student (`?subjectId=` optional filter).
+- `GET /api/assessments/{assessment_id}/review` → Enforces ownership (`403` cross-student, `404` missing/unsubmitted) and returns complete grounded question-by-question review (`questionNumber`, `prompt`, `options`, `selectedIndex`, `correctIndex`, `status`, `explanation`, `sourcePages`, `sourceReference`, `sourceEvidence`, `topicBreakdown`, `timeTakenSeconds`, `performanceStatus`).
+
+---
+
+## 12. Subscriptions, 15-Day Free Trial, Razorpay Billing & Multilingual TTS
+
+### Subscription & Payment Endpoints (`/api/subscription/*`)
+- `GET /api/subscription/plans` → Public plans catalog (`Free Trial`, `Student Basic`, `Student Pro`), configurable pricing (`BASIC_PLAN_PRICE_INR`, `PRO_PLAN_PRICE_INR`), `trialDays`, `taxRatePercent`, `cancellationPolicy`, `razorpayMode`, `supportedMethods`, and gateway availability.
+- `GET /api/subscription/status` → Authenticated student's live subscription state (`status`, `hasAccess`, `planCode`, `trialDaysRemaining`, `trialExpiresAt`, `currentPeriodStart`, `currentPeriodEnd`, `renewalAmountInr`, `cancelAtPeriodEnd`, prefilled `billingProfile`, and verified `billingHistory` with invoice metadata).
+- `POST /api/subscription/checkout` → Validates `planCode` (`student_basic` | `student_pro`) plus optional billing details (`billingName`, `billingEmail`, `billingAddress`, `billingState`, `billingPincode`), computes server-side `amountPaise` + `taxPaise`, persists `payment_orders`, and creates an official Razorpay Order (`RAZORPAY_MODE`) or non-production sandbox order. Returns `503` when Razorpay is unconfigured in production/non-sandbox mode.
+- `GET /api/subscription/orders/{order_id}` → Returns authoritative backend order status (`created`, `paid`, `failed`, `cancelled`) and receipt verification status for pending payment checks.
+- `POST /api/subscription/orders/{order_id}/cancel` → Records a cancelled checkout cleanly (`cancelled`) without activating any subscription.
+- `POST /api/subscription/orders/{order_id}/fail` → Records a gateway-reported checkout failure cleanly (`failed`) without activating any subscription.
+- `POST /api/subscription/verify` → Verifies Razorpay HMAC-SHA256 signature (`razorpay_order_id|razorpay_payment_id` via `RAZORPAY_KEY_SECRET`, or sandbox secret in non-production sandbox mode), rejects forged signatures with `400`, generates verified `receipt_number` in `payment_transactions`, and activates `student_subscriptions`.
+- `POST /api/subscription/webhook` → Verifies `X-Razorpay-Signature` with `RAZORPAY_WEBHOOK_SECRET`, deduplicates `X-Razorpay-Event-Id` / event IDs via `payment_webhook_events`, and processes `payment.captured`, `payment.failed`, and `refund.processed`.
+- `POST /api/subscription/cancel` → Cancels an active paid plan according to `SUBSCRIPTION_CANCELLATION_POLICY` (`period_end` preserves access until `current_period_end`; `immediate` revokes access immediately).
+- **Entitlement Enforcement:** Expired/unpaid non-demo accounts receive HTTP `402 Payment Required` when calling AI tutoring, concept explanation, quiz generation, practice generation, study plan, or TTS endpoints, while keeping read access to existing subjects, notes, analytics, and history intact.
+
+### Multilingual Voice & TTS Endpoints (`/api/voice/*`)
+- `GET /api/voice/capabilities` → Returns `{ configured, provider, defaultLanguage, supportedLanguages, voices, voiceCatalog, reason, message }` reporting backend TTS readiness (`en-IN`, `hi-IN`, `kn-IN`) without exposing credentials.
+- `POST /api/voice/synthesize` (compatibility alias `POST /api/voice/tts`) → Accepts `{ text, language, voice }`, normalizes `en-IN` / `hi-IN` / `kn-IN`, splits long multilingual/Kannada text cleanly under Google's 5 KB UTF-8 limit, synthesizes `audio/mpeg` using Google Cloud Text-to-Speech (`GOOGLE_APPLICATION_CREDENTIALS` service account via `google-cloud-texttospeech` SDK or `TTS_API_KEY` REST / `custom_http`), caches clips under `TTS_CACHE_DIR`, and returns binary `audio/mpeg` with `X-ConceptBridge-Language`, `X-ConceptBridge-Voice`, and `X-ConceptBridge-Audio-Format` response headers. Defaults: `en-IN-Standard-A`, `hi-IN-Standard-A`, `kn-IN-Standard-A`. Returns `503` when server credentials are missing.
+

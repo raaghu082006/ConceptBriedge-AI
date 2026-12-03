@@ -11,6 +11,7 @@ from api.dependencies import (
     get_ai_engine,
     get_current_auth_context,
     get_db_path,
+    require_active_subscription,
     require_owned_study_plan,
 )
 from api.schemas.common import APIMessageResponse
@@ -72,7 +73,7 @@ def _plan_dict_to_schema(plan: dict) -> StudyPlanDetailResponse:
 )
 def generate_study_plan_endpoint(
     payload: StudyPlanGenerateRequest,
-    ctx: AuthenticatedContext = Depends(get_current_auth_context),
+    ctx: AuthenticatedContext = Depends(require_active_subscription),
     db_path: Path = Depends(get_db_path),
     ai_engine: GeminiAIEngine = Depends(get_ai_engine),
 ) -> StudyPlanGeneratedResponse:

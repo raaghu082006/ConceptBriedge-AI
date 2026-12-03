@@ -30,6 +30,13 @@ EXPECTED_TABLES: tuple[str, ...] = (
     "chat_messages",
     "chunk_embeddings",
     "auth_revoked_tokens",
+    "subjects",
+    "chapters",
+    "student_subscriptions",
+    "trial_claims",
+    "payment_orders",
+    "payment_transactions",
+    "payment_webhook_events",
 )
 
 
@@ -686,6 +693,98 @@ def _migrate_practice_sessions_if_needed(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE practice_sessions ADD COLUMN submitted_at TEXT;")
 
 
+def _add_column_if_missing(
+    conn: sqlite3.Connection,
+    table_name: str,
+    column_name: str,
+    column_sql: str,
+) -> None:
+    cols = {
+        row["name"]
+        for row in conn.execute(f"PRAGMA table_info({table_name});").fetchall()
+    }
+    if cols and column_name not in cols:
+        conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_sql};")
+
+
+def _migrate_frontend_workspace_columns(conn: sqlite3.Connection) -> None:
+    """Safely add additive columns supporting subjects, chapters, languages, and React workspace sync."""
+    _add_column_if_missing(conn, "students", "is_demo", "INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(conn, "students", "preferred_language", "TEXT")
+    _add_column_if_missing(conn, "students", "language_onboarded_at", "TEXT")
+    _add_column_if_missing(conn, "students", "tts_voice_preference", "TEXT")
+    _add_column_if_missing(conn, "students", "billing_address", "TEXT")
+    _add_column_if_missing(conn, "students", "billing_state", "TEXT")
+    _add_column_if_missing(conn, "students", "billing_pincode", "TEXT")
+
+    _add_column_if_missing(conn, "payment_orders", "tax_paise", "INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(conn, "payment_orders", "total_paise", "INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(conn, "payment_orders", "billing_name", "TEXT")
+    _add_column_if_missing(conn, "payment_orders", "billing_email", "TEXT")
+    _add_column_if_missing(conn, "payment_orders", "billing_address", "TEXT")
+    _add_column_if_missing(conn, "payment_orders", "billing_state", "TEXT")
+    _add_column_if_missing(conn, "payment_orders", "billing_pincode", "TEXT")
+
+    _add_column_if_missing(conn, "payment_transactions", "plan_code", "TEXT")
+    _add_column_if_missing(conn, "payment_transactions", "tax_paise", "INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(conn, "payment_transactions", "receipt_number", "TEXT")
+    _add_column_if_missing(conn, "payment_transactions", "billing_name", "TEXT")
+    _add_column_if_missing(conn, "payment_transactions", "billing_email", "TEXT")
+    _add_column_if_missing(conn, "payment_transactions", "billing_address", "TEXT")
+    _add_column_if_missing(conn, "payment_transactions", "billing_state", "TEXT")
+    _add_column_if_missing(conn, "payment_transactions", "billing_pincode", "TEXT")
+
+    _add_column_if_missing(conn, "uploaded_documents", "subject_id", "INTEGER")
+    _add_column_if_missing(conn, "uploaded_documents", "file_hash", "TEXT")
+    _add_column_if_missing(conn, "uploaded_documents", "title", "TEXT")
+    _add_column_if_missing(conn, "uploaded_documents", "mime_type", "TEXT")
+    _add_column_if_missing(conn, "uploaded_documents", "source_format", "TEXT NOT NULL DEFAULT 'pdf'")
+    _add_column_if_missing(conn, "uploaded_documents", "summary", "TEXT")
+    _add_column_if_missing(
+        conn, "uploaded_documents", "chapters_detected_json", "TEXT NOT NULL DEFAULT '[]'"
+    )
+
+    _add_column_if_missing(conn, "extracted_concepts", "subject_id", "INTEGER")
+    _add_column_if_missing(conn, "extracted_concepts", "chapter_id", "INTEGER")
+    _add_column_if_missing(conn, "extracted_concepts", "topic", "TEXT")
+    _add_column_if_missing(
+        conn, "extracted_concepts", "prerequisites_json", "TEXT NOT NULL DEFAULT '[]'"
+    )
+    _add_column_if_missing(conn, "extracted_concepts", "mastery", "INTEGER NOT NULL DEFAULT 25")
+    _add_column_if_missing(
+        conn, "extracted_concepts", "status_label", "TEXT NOT NULL DEFAULT 'not_started'"
+    )
+    _add_column_if_missing(conn, "extracted_concepts", "last_reviewed_at", "TEXT")
+    _add_column_if_missing(conn, "extracted_concepts", "next_revision_at", "TEXT")
+    _add_column_if_missing(
+        conn, "extracted_concepts", "practice_count", "INTEGER NOT NULL DEFAULT 0"
+    )
+    _add_column_if_missing(
+        conn, "extracted_concepts", "revision_history_json", "TEXT NOT NULL DEFAULT '[]'"
+    )
+
+    _add_column_if_missing(conn, "chat_conversations", "subject_id", "INTEGER")
+    _add_column_if_missing(conn, "chat_messages", "mode", "TEXT NOT NULL DEFAULT 'explain'")
+    _add_column_if_missing(conn, "chat_messages", "concept_id", "INTEGER")
+
+    _add_column_if_missing(conn, "quizzes", "subject_id", "INTEGER")
+    _add_column_if_missing(conn, "quizzes", "concept_ids_json", "TEXT NOT NULL DEFAULT '[]'")
+
+    _add_column_if_missing(
+        conn, "quiz_attempts", "weak_concept_ids_json", "TEXT NOT NULL DEFAULT '[]'"
+    )
+    _add_column_if_missing(conn, "quiz_attempts", "misconception_analysis", "TEXT")
+    _add_column_if_missing(
+        conn, "quiz_attempts", "recommendations_json", "TEXT NOT NULL DEFAULT '[]'"
+    )
+    _add_column_if_missing(conn, "quiz_attempts", "time_taken_seconds", "INTEGER")
+
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_uploaded_docs_subject_id ON uploaded_documents(subject_id);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_extracted_concepts_subject_id ON extracted_concepts(subject_id);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_conversations_subject_id ON chat_conversations(subject_id);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_quizzes_subject_id ON quizzes(subject_id);")
+
+
 def init_db(
     db_path: Optional[Path | str] = None,
     schema_path: Optional[Path | str] = None,
@@ -710,6 +809,7 @@ def init_db(
             _migrate_practice_sessions_if_needed(conn)
             _migrate_study_plans_if_needed(conn)
             _migrate_study_plan_activities_if_needed(conn)
+            _migrate_frontend_workspace_columns(conn)
             conn.execute("PRAGMA foreign_keys = ON;")
         except sqlite3.Error as exc:
             log_database_error("init_db", exc)
@@ -766,13 +866,37 @@ def ensure_database_initialized(db_path: Optional[Path | str] = None) -> Path | 
             col["name"]
             for col in conn.execute("PRAGMA table_info(study_plan_activities);").fetchall()
         } if "study_plan_activities" in existing_tables else set()
+        order_cols = {
+            col["name"]
+            for col in conn.execute("PRAGMA table_info(payment_orders);").fetchall()
+        } if "payment_orders" in existing_tables else set()
+        tx_cols = {
+            col["name"]
+            for col in conn.execute("PRAGMA table_info(payment_transactions);").fetchall()
+        } if "payment_transactions" in existing_tables else set()
+        attempt_cols = {
+            col["name"]
+            for col in conn.execute("PRAGMA table_info(quiz_attempts);").fetchall()
+        } if "quiz_attempts" in existing_tables else set()
 
     if (
         not set(EXPECTED_TABLES).issubset(existing_tables)
         or "password_hash" not in student_cols
+        or "is_demo" not in student_cols
+        or "preferred_language" not in student_cols
+        or "language_onboarded_at" not in student_cols
+        or "billing_address" not in student_cols
+        or "tax_paise" not in order_cols
+        or "receipt_number" not in tx_cols
+        or "time_taken_seconds" not in attempt_cols
         or "concept_extraction_status" not in doc_cols
+        or "subject_id" not in doc_cols
+        or "source_format" not in doc_cols
         or "source_evidence" not in concept_cols
+        or "subject_id" not in concept_cols
+        or "revision_history_json" not in concept_cols
         or "status" not in quiz_cols
+        or "subject_id" not in quiz_cols
         or "source_evidence" not in question_cols
         or "status" not in practice_cols
         or "status" not in plan_cols

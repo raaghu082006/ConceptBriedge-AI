@@ -1,4 +1,4 @@
-"""End-to-end chunk-batched Gemini concept extraction pipeline."""
+"""End-to-end local rule-based concept extraction pipeline (no Gemini/LLM calls)."""
 
 from __future__ import annotations
 
@@ -20,8 +20,9 @@ from modules.concept_schemas import (
     parse_concept_batch_response,
 )
 from modules.concept_validator import validate_and_deduplicate_concepts
-from modules.pdf_processor import PageContent, chunk_text, get_document_content
-from utils.logger import log_event, redact_sensitive_data
+from modules.pdf_processor import PageContent, chunk_text, get_document_content, is_tesseract_available
+from modules.rule_concept_extractor import extract_rule_based_concepts_for_document
+from utils.logger import log_event
 
 PROMPTS_DIR = PROJECT_ROOT / "prompts"
 EXTRACTION_PROMPT_FILE = PROMPTS_DIR / "concept_extraction.txt"
@@ -197,15 +198,16 @@ def extract_concepts_from_document(
     progress_callback: Optional[Callable[[int, int, str], None]] = None,
     db_path: Optional[Path | str] = None,
 ) -> ConceptExtractionReport:
-    """Run Gemini concept extraction, validation, deduplication, and SQLite persistence."""
+    """Run local rule-based concept extraction, validation, and SQLite persistence.
+
+    Accepts legacy optional ``ai_engine``, ``settings``, ``batch_size``, and
+    ``max_malformed_retries`` keyword arguments for backward caller compatibility,
+    but NEVER invokes Gemini or any external LLM.
+    """
+    del ai_engine, max_malformed_retries  # Unused: extraction runs 100% locally.
     active_settings = settings or get_settings()
     resolved_batch_size = (
         batch_size if batch_size is not None else active_settings.concept_batch_size
-    )
-    resolved_malformed_retries = (
-        max_malformed_retries
-        if max_malformed_retries is not None
-        else active_settings.concept_max_malformed_retries
     )
 
     content = get_document_content(document_id, include_chunks=True, db_path=db_path)
@@ -217,11 +219,16 @@ def extract_concepts_from_document(
     extraction_status = str(content["extraction_status"])
     extracted_text = str(content.get("extracted_text") or "")
 
-    # Respect OCR-required / empty documents without fabricating or calling Gemini
+    # Respect OCR-required / empty documents without fabricating concepts
     if extraction_status == "requires_ocr" or not extracted_text.strip():
+        ocr_note = (
+            "Local Tesseract OCR did not recover readable text from this scanned PDF."
+            if is_tesseract_available()
+            else "OCR is required for this scanned/image-only PDF, and local Tesseract OCR is not installed (OCR is not supported without Tesseract)."
+        )
         msg = (
             "Document requires OCR or contains no extractable text. "
-            "Concept extraction cannot run until readable text is available; OCR is not supported in this phase."
+            f"{ocr_note}"
         )
         update_document_concept_status(
             document_id, "requires_ocr", error_message=msg, db_path=db_path
@@ -230,10 +237,12 @@ def extract_concepts_from_document(
             document_id=document_id,
             filename=filename,
             status="requires_ocr",
+            extraction_source="local_rule_engine",
+            model_used="local-rule-based-nlp",
             warnings=[msg],
         )
 
-    pages_text_by_number, valid_page_numbers, chunks = _prepare_pages_and_chunks(content)
+    pages_text_by_number, _, chunks = _prepare_pages_and_chunks(content)
     batches = _build_chunk_batches(chunks, batch_size=resolved_batch_size)
     if not batches:
         msg = "No non-empty text chunks are available for concept extraction."
@@ -244,59 +253,49 @@ def extract_concepts_from_document(
             document_id=document_id,
             filename=filename,
             status="requires_ocr",
+            extraction_source="local_rule_engine",
+            model_used="local-rule-based-nlp",
             warnings=[msg],
         )
 
-    extraction_template = load_prompt_template(EXTRACTION_PROMPT_FILE)
-    refinement_template = load_prompt_template(REFINEMENT_PROMPT_FILE)
-    engine = ai_engine or GeminiAIEngine(settings=active_settings)
-
     update_document_concept_status(document_id, "processing", error_message=None, db_path=db_path)
 
-    all_candidates: list[ExtractedConceptSchema] = []
-    schema_rejections: list[RejectedConceptRecord] = []
-    all_warnings: list[str] = []
-    total_pages = max(valid_page_numbers) if valid_page_numbers else 1
-
-    try:
-        for batch_idx, batch in enumerate(batches, start=1):
-            if progress_callback is not None:
-                progress_callback(
-                    batch_idx,
-                    len(batches),
-                    f"Extracting concepts from chunk batch {batch_idx}/{len(batches)}...",
-                )
-            valid_items, item_rejections, batch_warnings = _extract_batch_with_repair(
-                engine,
-                extraction_template=extraction_template,
-                refinement_template=refinement_template,
-                document_name=filename,
-                total_pages=total_pages,
-                batch=batch,
-                max_malformed_retries=resolved_malformed_retries,
+    raw_pages = content.get("pages") or []
+    if raw_pages:
+        page_models = [
+            PageContent(
+                page_number=int(p.get("page_number", 1)),
+                raw_text=str(p.get("raw_text") or p.get("text") or ""),
+                text=str(p.get("text") or p.get("raw_text") or ""),
+                char_count=len(str(p.get("text") or p.get("raw_text") or "")),
+                is_empty=not bool(str(p.get("text") or p.get("raw_text") or "").strip()),
             )
-            all_candidates.extend(valid_items)
-            schema_rejections.extend(item_rejections)
-            all_warnings.extend(batch_warnings)
-    except (AIEngineError, ConceptExtractionError) as exc:
-        safe_err = redact_sensitive_data(str(exc))
-        update_document_concept_status(
-            document_id, "failed", error_message=safe_err[:500], db_path=db_path
-        )
-        raise
+            for p in raw_pages
+        ]
+    else:
+        page_models = [
+            PageContent(
+                page_number=p_num,
+                raw_text=txt,
+                text=txt,
+                char_count=len(txt),
+                is_empty=not bool(txt.strip()),
+            )
+            for p_num, txt in sorted(pages_text_by_number.items())
+        ]
 
-    validation = validate_and_deduplicate_concepts(
-        all_candidates,
-        pages_text_by_number=pages_text_by_number,
-        valid_page_numbers=valid_page_numbers,
-        min_confidence=min_confidence,
+    if progress_callback is not None:
+        progress_callback(1, 1, "Extracting definitions, headings, and keywords locally...")
+
+    accepted_concepts, combined_rejections, all_warnings, dup_merged = (
+        extract_rule_based_concepts_for_document(
+            page_models,
+            min_confidence=min_confidence,
+        )
     )
 
-    combined_rejections = [*schema_rejections, *validation.rejected_concepts]
-    all_warnings.extend(validation.warnings)
-
     persisted: list[dict[str, Any]] = []
-    if validation.accepted_concepts:
+    if accepted_concepts:
         concept_dicts = [
             {
                 "concept_name": c.name,
@@ -311,15 +310,15 @@ def extract_concepts_from_document(
                 "related_concepts": c.related_concepts,
                 "confidence": c.confidence,
                 "source_evidence": c.source_evidence,
-                "extraction_source": "gemini",
+                "extraction_source": "local_rule_engine",
             }
-            for c in validation.accepted_concepts
+            for c in accepted_concepts
         ]
         persisted = replace_document_concepts(
             document_id,
             student_id,
             concept_dicts,
-            extraction_source="gemini",
+            extraction_source="local_rule_engine",
             db_path=db_path,
         )
         final_status = "completed"
@@ -328,14 +327,14 @@ def extract_concepts_from_document(
         )
     else:
         final_status = "no_concepts_found"
-        warn_msg = "No validated concepts could be extracted from the document."
+        warn_msg = "No validated concepts could be extracted locally from the document."
         all_warnings.append(warn_msg)
         update_document_concept_status(
             document_id, "completed", error_message=warn_msg, db_path=db_path
         )
 
     log_event(
-        f"Concept extraction finished for document_id={document_id}: "
+        f"Local concept extraction finished for document_id={document_id}: "
         f"status={final_status}, accepted={len(persisted)}, rejected={len(combined_rejections)}",
         logger_name="concept_extractor",
     )
@@ -344,14 +343,14 @@ def extract_concepts_from_document(
         document_id=document_id,
         filename=filename,
         status=final_status,
-        extraction_source="gemini",
-        model_used=engine.model_name or active_settings.llm_model,
+        extraction_source="local_rule_engine",
+        model_used="local-rule-based-nlp",
         batches_processed=len(batches),
         chunks_processed=sum(len(b) for b in batches),
-        raw_candidate_count=len(all_candidates) + len(schema_rejections),
+        raw_candidate_count=len(accepted_concepts) + len(combined_rejections) + dup_merged,
         accepted_count=len(persisted),
         rejected_count=len(combined_rejections),
-        duplicates_merged_count=validation.duplicates_merged_count,
+        duplicates_merged_count=dup_merged,
         concepts=persisted,
         rejected_concepts=combined_rejections,
         warnings=all_warnings,

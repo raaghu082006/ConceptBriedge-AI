@@ -23,6 +23,9 @@ python -m venv backend\venv
 .\backend\venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 ```
 
+### Optional Local OCR & Legacy `.ppt` Support
+PDF/PPTX/Notes reading and rule-based concept extraction run completely offline without Gemini/LLM keys (`python-pptx` is installed directly in `backend/requirements.txt`). If students upload image-based/scanned PDFs or `.png`/`.jpg`/`.jpeg` images, `backend/requirements.txt` includes `pytesseract` and `Pillow`, and the system automatically invokes Tesseract OCR when the native `tesseract` binary is installed (for example `C:\Program Files\Tesseract-OCR\tesseract.exe` on Windows or `/usr/bin/tesseract` on Linux). Without the native `tesseract` binary, scanned PDFs and image uploads return a clear `requires_ocr` message prompting the user to install Tesseract OCR or upload `.pptx` / `.pdf` / `.txt` materials. Legacy binary `.ppt` uploads convert locally if LibreOffice (`soffice`) is installed; otherwise an explicit message guides the user to install LibreOffice or save as `.pptx`/`.pdf`.
+
 ---
 
 ## 3. Environment Configuration (`backend\.env`)
@@ -62,7 +65,7 @@ CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhos
 .\backend\venv\Scripts\python.exe -c "from backend.database.db import init_db, verify_schema; init_db(); print(verify_schema())"
 ```
 
-Expected: `is_valid: True` with `17` tables initialized in `backend/data/conceptbridge.db`.
+Expected: `is_valid: True` with `24` tables initialized in `backend/data/conceptbridge.db`.
 
 ---
 

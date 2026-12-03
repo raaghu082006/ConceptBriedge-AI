@@ -25,6 +25,7 @@ from utils.logger import log_event
 
 _PBKDF2_ITERATIONS = 240_000
 _RUNTIME_FALLBACK_SECRET = secrets.token_urlsafe(48)
+_DEV_SECRET_CACHE: dict[str, str] = {}
 
 
 class AuthError(Exception):
@@ -75,6 +76,27 @@ def _resolve_signing_secret(settings: Optional[Settings] = None) -> bytes:
         raise AuthConfigurationError(
             "AUTH_SECRET_KEY must be configured in production environment."
         )
+    # Persist a local dev-only secret beside non-memory SQLite DBs so uvicorn --reload
+    # or restarts do not unexpectedly log out active development sessions on refresh.
+    db_path = getattr(cfg, "database_path", None)
+    if db_path is not None and str(db_path) != ":memory:":
+        secret_file = Path(db_path).resolve().parent / ".dev_auth_secret"
+        cache_key = str(secret_file)
+        if cache_key in _DEV_SECRET_CACHE:
+            return _DEV_SECRET_CACHE[cache_key].encode("utf-8")
+        try:
+            if secret_file.is_file():
+                persisted = secret_file.read_text(encoding="utf-8").strip()
+                if len(persisted) >= 32:
+                    _DEV_SECRET_CACHE[cache_key] = persisted
+                    return persisted.encode("utf-8")
+            secret_file.parent.mkdir(parents=True, exist_ok=True)
+            generated = secrets.token_urlsafe(48)
+            secret_file.write_text(generated, encoding="utf-8")
+            _DEV_SECRET_CACHE[cache_key] = generated
+            return generated.encode("utf-8")
+        except OSError:
+            pass
     return _RUNTIME_FALLBACK_SECRET.encode("utf-8")
 
 

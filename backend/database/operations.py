@@ -197,6 +197,8 @@ def _format_student_row(
     data = dict(row)
     if "is_active" in data:
         data["is_active"] = bool(data["is_active"])
+    if "is_demo" in data:
+        data["is_demo"] = bool(data["is_demo"])
     if not include_password_hash:
         data.pop("password_hash", None)
     return data

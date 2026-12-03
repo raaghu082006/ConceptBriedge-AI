@@ -1,4 +1,4 @@
-"""Streamlit page for Gemini AI concept extraction and concept inspection."""
+"""Streamlit page for local rule-based concept extraction and concept inspection."""
 
 from __future__ import annotations
 
@@ -35,17 +35,10 @@ from utils.session import init_common_session_state
 
 
 def _render_ai_status_banner() -> None:
-    """Show safe Gemini configuration status without ever revealing credentials."""
-    settings = get_settings()
-    if settings.is_llm_configured:
-        st.caption(
-            f"AI Engine: **Gemini** (`{settings.llm_model}`) — API key configured"
-        )
-    else:
-        st.warning(
-            "Gemini API credentials are not fully configured in `.env`. "
-            "Set `LLM_PROVIDER`, `LLM_API_KEY`, and `LLM_MODEL` before running extraction."
-        )
+    """Show local PDF & concept extraction status (zero external LLM required)."""
+    st.caption(
+        "Extraction Status: **Local PDF Extraction Active** — PyMuPDF + rule-based NLP extraction (no external LLM calls)."
+    )
 
 
 def _matches_filter(
@@ -102,7 +95,7 @@ def _render_concept_card(concept: dict[str, Any], index: int) -> None:
             if related:
                 st.markdown("**Related Concepts:** " + ", ".join(related))
             st.caption(
-                f"Extraction Source: `{concept.get('extraction_source', 'gemini')}`"
+                f"Extraction Source: `{concept.get('extraction_source', 'local_rule_engine')}`"
             )
 
         key_points = concept.get("key_points") or []
@@ -157,7 +150,7 @@ def _render_latest_run_diagnostics(doc_id: int) -> None:
 
 
 def render_concept_analysis_page() -> None:
-    """Render the Concept Analysis & Gemini Concept Extraction page."""
+    """Render the Concept Analysis & Local Rule-Based Concept Extraction page."""
     ensure_database_initialized()
     init_common_session_state()
     apply_app_styles()
@@ -165,7 +158,7 @@ def render_concept_analysis_page() -> None:
     st.title("Concept Analysis")
     st.caption(
         "ConceptBridge AI — Extract, validate, and inspect structured educational concepts "
-        "from your processed PDF study materials using Gemini AI."
+        "locally from your processed PDF study materials (Local PDF Extraction Active)."
     )
     _render_ai_status_banner()
 
@@ -214,13 +207,12 @@ def render_concept_analysis_page() -> None:
     c4.metric("Concept Status", concept_status)
 
     st.markdown("---")
-    st.subheader("Gemini AI Concept Extraction")
+    st.subheader("Local Rule-Based Concept Extraction")
 
     if pdf_status == "requires_ocr":
         st.warning(
-            "This document requires OCR because it contains insufficient extractable text. "
-            "Gemini concept extraction is unavailable until readable text is extracted; "
-            "OCR is not supported in this phase."
+            "This document requires OCR because it appears scanned/image-only with insufficient extractable text. "
+            "Install local Tesseract OCR or upload a text-based PDF before running extraction."
         )
     elif pdf_status == "failed":
         st.error(
@@ -239,13 +231,13 @@ def render_concept_analysis_page() -> None:
         action_col1, action_col2 = st.columns([2, 3])
         with action_col1:
             run_clicked = st.button(
-                "Extract Concepts with Gemini",
+                "Extract Concepts Locally",
                 type="primary",
                 key=f"extract_concepts_btn_{selected_doc_id}",
             )
         with action_col2:
             st.caption(
-                "Extraction runs only when triggered manually and uses chunked, page-grounded Gemini prompts."
+                "Extraction runs locally using PyMuPDF headings, definition rules, and keyword scoring — zero LLM calls."
             )
 
         if run_clicked:
@@ -256,7 +248,7 @@ def render_concept_analysis_page() -> None:
                 progress_bar.progress(pct, text=message)
 
             try:
-                with st.spinner("Running Gemini concept extraction and grounding validation..."):
+                with st.spinner("Running local rule-based concept extraction and grounding validation..."):
                     report = extract_concepts_from_document(
                         selected_doc_id,
                         progress_callback=_on_progress,
@@ -268,7 +260,7 @@ def render_concept_analysis_page() -> None:
 
                 if report.status == "completed":
                     st.success(
-                        f"Gemini extracted **{report.accepted_count}** validated concept(s) "
+                        f"Locally extracted **{report.accepted_count}** validated concept(s) "
                         f"from **{report.chunks_processed}** chunk(s) "
                         f"({report.duplicates_merged_count} duplicate(s) merged, "
                         f"{report.rejected_count} candidate(s) rejected)."
@@ -277,7 +269,7 @@ def render_concept_analysis_page() -> None:
                     st.warning(report.warnings[0] if report.warnings else "Document requires OCR.")
                 elif report.status == "no_concepts_found":
                     st.warning(
-                        "Gemini returned no validated concepts matching document evidence. "
+                        "Local extractor found no validated concepts matching clear definition or section patterns. "
                         "Inspect validation warnings and rejected candidates below."
                     )
                 log_event(
@@ -316,7 +308,7 @@ def render_concept_analysis_page() -> None:
     if not concepts:
         st.info(
             "No concepts have been extracted for this document yet. "
-            "Click **Extract Concepts with Gemini** above when ready."
+            "Click **Extract Concepts Locally** above when ready."
         )
         return
 

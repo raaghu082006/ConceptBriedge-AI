@@ -42,7 +42,7 @@ class DocumentDetailResponse(DocumentSummary):
 
 class DocumentProcessRequest(BaseModel):
     extract_concepts: bool = True
-    index_embeddings: bool = True
+    index_embeddings: bool = False
 
 
 class DocumentProcessResponse(BaseModel):

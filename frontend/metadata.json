@@ -1,0 +1,6 @@
+{
+  "name": "ConceptBridge AI",
+  "description": "Universal multi-subject personalized learning platform with intelligent PDF subject detection, adaptive AI tutoring, interactive knowledge graphs, and concept gap detection across all academic streams.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

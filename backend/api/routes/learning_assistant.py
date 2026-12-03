@@ -11,6 +11,7 @@ from api.dependencies import (
     get_ai_engine,
     get_current_auth_context,
     get_db_path,
+    require_active_subscription,
     require_owned_document,
 )
 from api.schemas.chat import (
@@ -134,7 +135,7 @@ def get_conversation_detail(
 def send_chat_message(
     conversation_id: int,
     payload: ConversationMessageRequest,
-    ctx: AuthenticatedContext = Depends(get_current_auth_context),
+    ctx: AuthenticatedContext = Depends(require_active_subscription),
     db_path: Path = Depends(get_db_path),
     ai_engine: GeminiAIEngine = Depends(get_ai_engine),
 ) -> AssistantTurnResponse:

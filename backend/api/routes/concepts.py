@@ -12,6 +12,7 @@ from api.dependencies import (
     get_ai_engine,
     get_current_auth_context,
     get_db_path,
+    require_active_subscription,
     require_owned_concept,
     require_owned_document,
 )
@@ -27,6 +28,7 @@ from modules.adaptive_explainer import (
     generate_adaptive_explanation,
 )
 from modules.ai_engine import GeminiAIEngine
+from utils.language_helper import get_language_instruction, resolve_language
 
 router = APIRouter(prefix="/api/concepts", tags=["Concepts"])
 
@@ -99,17 +101,20 @@ def get_concept_detail(
 def explain_concept(
     concept_id: int,
     payload: ConceptExplainRequest,
-    ctx: AuthenticatedContext = Depends(get_current_auth_context),
+    ctx: AuthenticatedContext = Depends(require_active_subscription),
     db_path: Path = Depends(get_db_path),
     ai_engine: GeminiAIEngine = Depends(get_ai_engine),
 ) -> ConceptExplainResponse:
     """Generate a style-tailored, source-grounded explanation via Gemini."""
     require_owned_concept(concept_id, ctx.student_id, db_path=db_path)
     resolved_style = _resolve_explanation_style(payload.style)
+    target_lang = resolve_language(payload.language, ctx.student)
+    lang_directive = get_language_instruction(target_lang) if target_lang != "english" else None
     res = generate_adaptive_explanation(
         concept_id,
         resolved_style,
         target_difficulty=payload.target_difficulty,
+        language_instruction=lang_directive,
         ai_engine=ai_engine,
         settings=ctx.settings,
         db_path=db_path,

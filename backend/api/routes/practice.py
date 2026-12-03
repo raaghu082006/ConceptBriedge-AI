@@ -12,6 +12,7 @@ from api.dependencies import (
     get_ai_engine,
     get_current_auth_context,
     get_db_path,
+    require_active_subscription,
     require_owned_concept,
 )
 from api.schemas.quizzes import (
@@ -44,7 +45,7 @@ router = APIRouter(prefix="/api/practice", tags=["Practice"])
 )
 def generate_practice(
     payload: PracticeGenerateRequest,
-    ctx: AuthenticatedContext = Depends(get_current_auth_context),
+    ctx: AuthenticatedContext = Depends(require_active_subscription),
     db_path: Path = Depends(get_db_path),
     ai_engine: GeminiAIEngine = Depends(get_ai_engine),
 ) -> PracticeGenerateResponse:

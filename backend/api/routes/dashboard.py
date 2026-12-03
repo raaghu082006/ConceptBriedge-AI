@@ -13,6 +13,7 @@ from api.dependencies import (
 )
 from api.schemas.analytics import DashboardOverviewResponse
 from database.operations import get_student_concepts, get_student_documents
+from database.subject_ops import get_student_dashboard_metrics
 from modules.chat_memory import list_conversations
 from modules.document_embeddings import get_embedding_coverage
 from modules.learning_analytics import build_student_learning_analytics
@@ -60,3 +61,15 @@ def get_dashboard_overview(
         knowledge_gaps=analytics.concept_mastery,
         recent_recommendations=[r.model_dump() for r in recs[:5]],
     )
+
+
+@router.get(
+    "/metrics",
+    summary="Get real streak, learning time, weekly activity, recent events, and revision history",
+)
+def get_dashboard_metrics(
+    ctx: AuthenticatedContext = Depends(get_current_auth_context),
+    db_path: Path = Depends(get_db_path),
+) -> dict:
+    """Return real DB-computed study streak, learning time, weekly counts, activity feed, and revision history."""
+    return get_student_dashboard_metrics(ctx.student_id, db_path=db_path)
