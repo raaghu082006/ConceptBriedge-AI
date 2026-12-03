@@ -1,0 +1,28 @@
+.venv/
+__pycache__/
+*.pyc
+data/*.db
+*.zip
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Python virtual environments
+venv/
+.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# IDE files
+.vscode/
+.idea/
+
+# Database files
+data/*.db
+
+# Generated files
+*.zip
