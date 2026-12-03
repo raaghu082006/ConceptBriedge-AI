@@ -1,13 +1,40 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+!backend/.env.example
+.streamlit/secrets.toml
+backend/.streamlit/secrets.toml
+
+# Python Virtual Environments & Caches
 venv/
 .venv/
+backend/venv/
+backend/.venv/
 __pycache__/
 *.py[cod]
-.env
 .pytest_cache/
-.streamlit/secrets.toml
+.mypy_cache/
+.ruff_cache/
+
+# SQLite Databases & Runtime Data
+*.db
+*.sqlite
+*.sqlite3
 data/*.db
-uploads/*
-!uploads/.gitkeep
-logs/*
-!logs/.gitkeep
+backend/data/*
+!backend/data/.gitkeep
+backend/logs/*
+!backend/logs/.gitkeep
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Frontend Dependencies & Build Artifacts
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# OS Files
 .DS_Store
+Thumbs.db

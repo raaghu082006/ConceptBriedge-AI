@@ -2,7 +2,7 @@
 
 > *"Bridging the gap between learning and understanding."*
 
-**AI-Powered Concept-Gap Detection and Personalized Learning**
+**AI-Powered Concept-Gap Detection, Diagnostic Assessment, and Personalized Learning**
 
 ---
 
@@ -20,283 +20,148 @@ Students frequently struggle with complex academic subjects not because they lac
 
 ---
 
-## Proposed Solution
+## Core Features
 
-**ConceptBridge AI** transforms static study materials (such as lecture PDFs and notes) into an interactive, diagnostic learning workspace. It extracts core concepts and prerequisite dependencies, administers targeted diagnostic quizzes, pinpoints conceptual blind spots, provides tailored multi-level explanations and focused practice problems, and builds an adaptive study plan backed by real-time progress tracking.
-
----
-
-## Six Core Features
-
-1. **Study Material Ingestion & Concept Extraction** — Upload PDF study materials to automatically extract structured topics, key definitions, and concept relationships.
-2. **Diagnostic Quiz Generation & Evaluation** — Generate concept-aligned diagnostic assessments and evaluate learner responses to measure true comprehension.
-3. **AI-Powered Concept-Gap Detection** — Analyze quiz performance and conceptual dependencies to pinpoint exact missing prerequisites and weak areas.
-4. **Adaptive Explanation Engine & Learning Assistant** — Deliver personalized, clarity-focused explanations tailored to each learner's diagnosed gaps and questions.
-5. **Targeted Practice Zone** — Provide custom practice exercises specifically focused on reinforcing weak concepts until mastery is achieved.
-6. **Personalized Study Planner & Progress Analytics** — Generate structured study schedules prioritized by gap severity and visualize mastery trends over time.
+1. **Study Material Ingestion & Semantic Indexing** — Upload PDFs (`%PDF-` magic-byte & size/page validated), extract cleaned per-page chunks via PyMuPDF, and index vector embeddings (`gemini-embedding-001`) in SQLite.
+2. **Grounded Concept Extraction** — Extract concepts, definitions, difficulty levels, key points, source pages, and verbatim source evidence via Gemini (`gemini-3.5-flash-lite`) with JSON repair and grounding validation.
+3. **Diagnostic Quiz Generation & Deterministic Evaluation** — Generate grounded MCQs (hiding answer keys prior to submission), score deterministically, prevent duplicate submissions (`409 Conflict`), and track concept mastery.
+4. **Adaptive Explanations & Targeted Practice Zone** — Classify gaps (`Critical Gap`, `Needs Revision`, `Improving`, `Strong`), deliver multi-style source-grounded explanations, and generate non-repeating remedial practice sessions.
+5. **Document-Grounded AI Learning Assistant** — Maintain scoped conversation memory with Hybrid/Semantic retrieval, citation verification, prompt-injection boundaries, and insufficient-evidence safeguards.
+6. **Personalized Study Planner & Learning Analytics** — Schedule prioritized 7-day study plans respecting daily time budgets and preferred weekdays, alongside separated diagnostic vs. practice analytics and CSV export.
 
 ---
 
 ## Technology Stack
 
-- **Frontend / UI:** Streamlit, Plotly
-- **Backend / Core Language:** Python 3.11+
+- **REST API Backend:** FastAPI, Uvicorn, Pydantic v2 (`api/`)
+- **AI & Embeddings:** Google Gemini via `google-genai` (`gemini-3.5-flash-lite`, `gemini-embedding-001`)
 - **Document Processing:** PyMuPDF (`pymupdf`)
-- **Data & Validation:** Pandas, Pydantic
-- **Storage:** SQLite
-- **Configuration & Testing:** `python-dotenv`, `pytest`, Pillow
+- **Storage & Migrations:** SQLite (17 normalized tables, WAL mode, `PRAGMA foreign_keys = ON`)
+- **Authentication & Security:** Per-user PBKDF2-HMAC-SHA256 password hashing, HMAC-SHA256 signed expiring Bearer tokens with server-side revocation (`auth_revoked_tokens`), CORS allowlisting, payload caps
+- **Built-in Legacy/Demo UI:** Streamlit, Plotly (`backend/app.py`, `backend/pages/`, `backend/components/`)
+- **Testing:** `pytest`, FastAPI `TestClient` (`httpx`)
+- **Frontend Target:** React (TypeScript / Vite) — ready to connect via REST API under `frontend/` once added
 
 ---
 
-## Initial Project Structure
+## Repository Structure
 
 ```text
 ConceptBridgeAI/
-├── .streamlit/
-│   └── config.toml
-├── app.py
-├── requirements.txt
-├── README.md
-├── .env.example
-├── .gitignore
-├── config/
-│   ├── __init__.py
-│   └── settings.py
-├── database/
-│   ├── __init__.py
-│   ├── db.py
-│   ├── schema.sql
-│   └── operations.py
-├── modules/
-│   ├── __init__.py
-│   ├── pdf_processor.py
-│   ├── concept_extractor.py
-│   ├── ai_engine.py
-│   ├── quiz_generator.py
-│   ├── quiz_evaluator.py
-│   ├── gap_detector.py
-│   ├── explanation_engine.py
-│   ├── practice_generator.py
-│   ├── study_planner.py
-│   └── progress_tracker.py
-├── pages/
-│   ├── dashboard.py
-│   ├── upload_material.py
-│   ├── learning_assistant.py
-│   ├── diagnostic_quiz.py
-│   ├── concept_analysis.py
-│   ├── practice_zone.py
-│   ├── study_plan.py
-│   └── progress.py
-├── components/
-│   ├── __init__.py
-│   ├── sidebar.py
-│   ├── header.py
-│   ├── metric_cards.py
-│   └── charts.py
-├── utils/
-│   ├── __init__.py
-│   ├── helpers.py
-│   ├── logger.py
-│   ├── validators.py
-│   └── session.py
-├── assets/
-│   └── .gitkeep
-├── data/
-│   └── .gitkeep
-├── uploads/
-│   └── .gitkeep
-├── logs/
-│   └── .gitkeep
-└── tests/
-    ├── __init__.py
-    ├── test_pdf_processor.py
-    ├── test_quiz_generator.py
-    ├── test_quiz_evaluator.py
-    ├── test_gap_detector.py
-    ├── test_study_planner.py
-    └── test_database.py
+├── backend/
+│   ├── api/                 # FastAPI app, dependencies, middleware, schemas, and route modules
+│   ├── assets/              # Static backend assets
+│   ├── components/          # Reusable Streamlit UI components
+│   ├── config/              # Pydantic Settings & environment validation
+│   ├── data/                # SQLite runtime folder (.gitkeep tracked; *.db ignored)
+│   ├── database/            # schema.sql, SQLite initialization/migrations, atomic CRUD operations
+│   ├── logs/                # Rotating log files (.gitkeep tracked; *.log ignored)
+│   ├── modules/             # Core AI, PDF, auth, quiz, practice, analytics, planner, and chat logic
+│   ├── pages/               # Multi-page Streamlit UI modules
+│   ├── prompts/             # Versioned Gemini prompt templates
+│   ├── tests/               # Automated pytest suite (unit, DB, Streamlit, and FastAPI tests)
+│   ├── uploads/             # Uploaded PDF storage (.gitkeep tracked; PDFs ignored)
+│   ├── utils/               # Redacting logger, validators, helpers, session utilities
+│   ├── .streamlit/          # Streamlit theme & server configuration
+│   ├── .env.example         # Placeholder environment template (never commit real .env)
+│   ├── __init__.py          # Package initializer supporting root & backend execution
+│   ├── app.py               # Streamlit entrypoint
+│   ├── README.md            # Detailed backend architecture guide
+│   └── requirements.txt     # Python backend dependencies
+├── docs/
+│   ├── API_DOCUMENTATION.md         # Complete REST endpoint & schema contract
+│   ├── BACKEND_COMPLETION_AUDIT.md  # Phase 1–9 audit & security checklist
+│   ├── BACKEND_SETUP.md             # Windows PowerShell setup & run instructions
+│   └── INTEGRATION_DOCUMENTATION.md # React ↔ FastAPI integration guide
+├── .gitignore               # Secret, venv, DB, build, and runtime artifact exclusions
+├── pytest.ini               # Pytest discovery & backend pythonpath configuration
+└── README.md                # Root project overview
 ```
 
----
-
-## Setup Instructions
-
-1. **Navigate to the project directory:**
-   ```powershell
-   cd ConceptBridgeAI
-   ```
-
-2. **Activate the Python virtual environment:**
-   ```powershell
-   .\venv\Scripts\Activate.ps1
-   ```
-
-3. **Install dependencies (when ready for development):**
-   ```powershell
-   pip install -r requirements.txt
-   ```
-
-4. **Configure environment variables:**
-   ```powershell
-   Copy-Item .env.example .env
-   ```
-   Update `.env` with your `LLM_PROVIDER`, `LLM_API_KEY`, and `LLM_MODEL`.
-
-5. **Run the application (after feature implementation):**
-   ```powershell
-   streamlit run app.py
-   ```
+> Note: A separate React `frontend/` folder has not been added to this repository yet; backend REST APIs and CORS defaults (`http://localhost:5173`, `http://localhost:3000`) are ready for integration.
 
 ---
 
-## Backend Architecture
-
-ConceptBridge AI separates configuration, logging, database persistence, and future AI/UI layers into independent modules:
-
-- **Configuration (`config/settings.py`)**: Uses `python-dotenv` and `pydantic-settings` to validate runtime configuration, resolve project-relative paths, initialize `data/`, `uploads/`, and `logs/`, and protect sensitive credentials from being logged or required at startup.
-- **Logging (`utils/logger.py`)**: Centralized rotating file logger writing to `logs/conceptbridge.log` with `INFO`, `WARNING`, and `ERROR` levels and automatic regex-based credential redaction.
-- **Database Layer (`database/`)**:
-  - `database/schema.sql`: Declarative SQLite DDL defining 12 normalized tables, foreign keys, `CHECK` constraints, JSON validation checks, and query indexes.
-  - `database/db.py`: Connection lifecycle management (`PRAGMA foreign_keys = ON`, WAL mode, busy timeout), atomic `transaction()` context manager with savepoint support, automatic schema initialization, and schema verification.
-  - `database/operations.py`: Streamlit-independent CRUD and analytics operations with parameterized SQL queries, input validation, JSON serialization/deserialization, and custom error types (`DatabaseValidationError`, `DatabaseIntegrityError`, `DuplicateRecordError`, `RecordNotFoundError`).
-
----
-
-## Database Design
-
-The SQLite database (`data/conceptbridge.db`) stores structured learning state across 13 tables while keeping uploaded binary files on disk (`uploads/`) rather than inside the database:
-
-1. `students` — Learner profiles (`id`, `name`, `email`, timestamps).
-2. `uploaded_documents` — File metadata, page counts, extraction status, raw/cleaned text, and page-wise JSON.
-3. `document_chunks` — Page-grounded text chunks (`chunk_uid`, `start_page`, `end_page`, `char_count`) linked to `uploaded_documents`.
-4. `extracted_concepts` — Concepts per document/student with JSON `keywords` and `source_pages`.
-5. `quizzes` — Diagnostic quiz headers linked to students and optional source documents.
-6. `quiz_questions` — Question bank items with JSON `options`, `correct_answer`, and concept linkage.
-7. `quiz_attempts` — Timed quiz sessions (`in_progress`, `submitted`, `abandoned`) and accuracy scores.
-8. `student_answers` — Per-question responses unique per `(attempt_id, question_id)`.
-9. `concept_performance` — Aggregated per-student, per-concept mastery metrics and status.
-10. `practice_sessions` — Targeted practice session summaries per concept.
-11. `study_plans` — Personalized study plan headers.
-12. `study_plan_activities` — Prioritized study tasks with estimated duration and completion state.
-13. `learning_progress` — Chronological activity log for progress analytics.
-
----
-
-## Database Initialization
-
-The database initializes automatically on first use, or can be initialized manually from the project root:
+## Backend Setup (Windows PowerShell)
 
 ```powershell
-.\venv\Scripts\python.exe -c "from database.db import init_db, verify_schema; init_db(); print(verify_schema())"
+cd e:\IGNITRON\ConceptBridgeAI
+
+# 1. Create and activate the backend virtual environment
+python -m venv backend\venv
+.\backend\venv\Scripts\Activate.ps1
+
+# 2. Install backend dependencies
+pip install -r backend\requirements.txt
+
+# 3. Create backend/.env from template and configure LLM_API_KEY + AUTH_SECRET_KEY
+Copy-Item backend\.env.example backend\.env
 ```
 
----
+### Environment Variables (`backend/.env`)
 
-## Configuration & Environment Variables
+- `LLM_PROVIDER=google`
+- `LLM_API_KEY=<your-gemini-api-key>`
+- `LLM_MODEL=gemini-3.5-flash-lite`
+- `EMBEDDING_MODEL=gemini-embedding-001`
+- `DATABASE_PATH=data/conceptbridge.db` (resolved automatically relative to `backend/`)
+- `AUTH_SECRET_KEY=<random-secret-at-least-16-chars>` (required when `APP_ENV=production`)
+- `CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173`
 
-Copy `.env.example` to `.env` and adjust values as needed:
+### Initialize Database
 
 ```powershell
-Copy-Item .env.example .env
+.\backend\venv\Scripts\python.exe -c "from backend.database.db import init_db, verify_schema; init_db(); print(verify_schema())"
 ```
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `APP_NAME` | `ConceptBridge AI` | Display name of the application |
-| `APP_ENV` | `development` | Environment (`development`, `testing`, `production`) |
-| `DEBUG` | `True` | Enables debug behavior |
-| `DATABASE_PATH` | `data/conceptbridge.db` | SQLite database file path |
-| `UPLOAD_DIR` | `uploads` | Directory for uploaded study materials |
-| `LOG_DIR` | `logs` | Directory for `conceptbridge.log` |
-| `MAX_UPLOAD_SIZE_MB` | `25` | Maximum allowed upload size in MB (`1`–`500`) |
-| `MAX_PDF_PAGES` | `150` | Maximum allowed PDF page count (`1`–`2000`) |
-| `MIN_EXTRACTABLE_CHARS` | `50` | Minimum non-whitespace characters before flagging `requires_ocr` |
-| `DEFAULT_CHUNK_SIZE` | `1000` | Default target character count per text chunk |
-| `DEFAULT_CHUNK_OVERLAP` | `150` | Default overlapping character window between adjacent chunks |
-| `LLM_PROVIDER` | *(unset)* | Optional AI provider name |
-| `LLM_API_KEY` | *(unset)* | Optional AI API key (never committed or logged) |
-| `LLM_MODEL` | *(unset)* | Optional AI model identifier |
-| `API_TIMEOUT_SECONDS` | `30` | Timeout for external AI API requests (`1`–`600`) |
-
-> Missing LLM credentials log a warning and keep AI features disabled without blocking startup or database operations.
 
 ---
 
-## Dependency Installation
+## Running the Backend
 
-Activate the virtual environment and install Phase 2 dependencies:
+### Option 1: FastAPI REST Server (Recommended for Frontend Integration)
 
 ```powershell
-cd ConceptBridgeAI
-.\venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+.\backend\venv\Scripts\python.exe -m uvicorn backend.api.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
----
+- **Health Check:** `http://127.0.0.1:8000/api/health`
+- **Swagger UI:** `http://127.0.0.1:8000/docs`
+- **ReDoc:** `http://127.0.0.1:8000/redoc`
+- **OpenAPI JSON:** `http://127.0.0.1:8000/openapi.json`
 
-## PDF Processing Architecture
-
-`modules/pdf_processor.py` provides a Streamlit-independent document ingestion pipeline built on **PyMuPDF** (`fitz`) and **Pydantic**:
-
-- **Supported Document Types:** Standard text-based PDF documents (`.pdf`) verified by both extension and `%PDF-` binary signature.
-- **Upload Restrictions:** Enforces configured limits (`MAX_UPLOAD_SIZE_MB`, `MAX_PDF_PAGES`), rejects empty, corrupted, or password-protected PDFs, sanitizes filenames to prevent path traversal, and assigns collision-free timestamps/UUID filenames in `uploads/`.
-- **Text Extraction Workflow:**
-  1. `validate_pdf()` — Validates extension, size, `%PDF-` header, encryption, and page limits.
-  2. `get_pdf_metadata()` — Safely extracts original filename, PDF title/author, page count, file size, creation date, and UTC extraction timestamp.
-  3. `extract_pdf_text()` / `extract_page_text()` — Extracts page-wise text in reading order while retaining both original `raw_text` and normalized `text`.
-  4. `clean_extracted_text()` — Strips control characters, collapses redundant whitespace/blank lines, removes detectable repeated page headers/footers, and merges soft line wraps while preserving math, code indentation, headings, and numbered lists.
-- **Chunking Strategy (`chunk_text()`):** Splits extracted multi-page text into ordered, non-empty chunks (`default_chunk_size=1000`, `default_chunk_overlap=150`) snapping to paragraph, sentence, or word boundaries and preserving exact `start_page` and `end_page` references in `document_chunks`.
-- **Scanned PDF Limitations:** PDFs with insufficient extractable text (e.g., scanned image-only PDFs) are flagged with status `requires_ocr` and an explanatory warning. OCR is not supported in Phase 3, and no text is fabricated.
-
----
-
-## Uploading Study Materials
-
-Launch the Upload Study Material page directly:
+### Option 2: Streamlit Web Interface
 
 ```powershell
-cd ConceptBridgeAI
-.\venv\Scripts\streamlit.exe run pages\upload_material.py
+.\backend\venv\Scripts\python.exe -m streamlit run backend\app.py --server.port 8501
 ```
-
-1. Select an existing student profile or create one in the sidebar.
-2. Upload a `.pdf` file and click **Process & Save PDF**.
-3. Inspect processing metrics, PDF metadata, cleaned text, page-wise extraction, generated chunks, and raw text, or safely delete unreferenced documents.
 
 ---
 
-## Running Tests
-
-All automated tests use isolated temporary SQLite databases and temporary upload directories so `data/conceptbridge.db` and `uploads/` are never modified during testing.
+## Frontend Setup (When `frontend/` Is Added)
 
 ```powershell
-cd ConceptBridgeAI
-.\venv\Scripts\python.exe -m pytest -v
+cd e:\IGNITRON\ConceptBridgeAI\frontend
+npm install
+npm run dev
 ```
 
-To run only the PDF processing & integration test suite:
+Point your frontend API client base URL to `http://127.0.0.1:8000` (see [docs/INTEGRATION_DOCUMENTATION.md](file:///e:/IGNITRON/ConceptBridgeAI/docs/INTEGRATION_DOCUMENTATION.md)).
+
+---
+
+## Running Automated Tests
+
+Run the full backend regression suite from the repository root (mocked Gemini, isolated temporary SQLite databases):
 
 ```powershell
-.\venv\Scripts\python.exe -m pytest tests/test_pdf_processor.py -v
+.\backend\venv\Scripts\python.exe -m pytest -v
 ```
 
 ---
 
-## Troubleshooting
+## Additional Documentation
 
-- **Missing `.env` file or empty `LLM_API_KEY`:** Application configuration and database layers still start normally using local development defaults.
-- **Foreign key violation (`DatabaseIntegrityError` / `RecordNotFoundError`):** Ensure parent records (`student`, `document`, `quiz`, `concept`) exist before inserting child records.
-- **Duplicate submission or duplicate email (`DuplicateRecordError`):** Emails must be unique across `students`, and a `quiz_attempt` can only be submitted once.
-- **Virtual environment activation blocked in PowerShell:** Run `.\venv\Scripts\python.exe` directly or allow local scripts in the current session with `Set-ExecutionPolicy -Scope Process Bypass`.
-
----
-
-## Development Roadmap
-
-- **Phase 1 — Project Initialization:** Completed. Workspace structure, configuration, environment setup, and baseline documentation.
-- **Phase 2 — Backend Foundation, Database & Configuration:** Completed. Centralized settings, logging, 12-table SQLite schema, CRUD operations, and pytest suite.
-- **Phase 3 — PDF Upload, Processing & Text Extraction:** Completed. PyMuPDF validation, metadata extraction, cleaning, chunking, `document_chunks` migration, Streamlit upload UI, and 20 PDF/integration tests.
-- **Phase 4 — Concept Extraction & AI Engines:** LLM integration, concept extraction, quiz generation/evaluation, and concept-gap detection.
-- **Phase 5 — Adaptive Learning, Study Plans & Dashboard:** Explanation engine, targeted practice zone, study planner, progress charts, and multi-page UI.
-- **Phase 6 — Testing & Hackathon Demo Readiness:** Full integration tests, edge-case validation, and demo walkthrough.
+- [Backend Architecture](file:///e:/IGNITRON/ConceptBridgeAI/backend/README.md)
+- [Backend Setup Guide](file:///e:/IGNITRON/ConceptBridgeAI/docs/BACKEND_SETUP.md)
+- [REST API Contract](file:///e:/IGNITRON/ConceptBridgeAI/docs/API_DOCUMENTATION.md)
+- [Frontend Integration Guide](file:///e:/IGNITRON/ConceptBridgeAI/docs/INTEGRATION_DOCUMENTATION.md)

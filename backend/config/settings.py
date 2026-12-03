@@ -15,6 +15,18 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from utils.logger import log_config_issue, log_event, setup_logging
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = PROJECT_ROOT.parent
+
+
+def _resolve_default_env_file() -> Path:
+    """Locate .env in backend/ first, falling back to repository root."""
+    backend_env = PROJECT_ROOT / ".env"
+    if backend_env.exists():
+        return backend_env
+    root_env = REPO_ROOT / ".env"
+    if root_env.exists():
+        return root_env
+    return backend_env
 
 
 class ConfigurationError(RuntimeError):
@@ -214,12 +226,14 @@ class Settings(BaseSettings):
 
 def load_settings(env_file: Optional[Path | str] = None) -> Settings:
     """Load and validate application settings from environment and optional .env file."""
-    resolved_env_file = Path(env_file) if env_file is not None else PROJECT_ROOT / ".env"
+    resolved_env_file = (
+        Path(env_file) if env_file is not None else _resolve_default_env_file()
+    )
     if resolved_env_file.exists():
         load_dotenv(dotenv_path=resolved_env_file, override=False)
 
     try:
-        if env_file is not None:
+        if env_file is not None or resolved_env_file.exists():
             settings = Settings(_env_file=str(resolved_env_file))
         else:
             settings = Settings()
