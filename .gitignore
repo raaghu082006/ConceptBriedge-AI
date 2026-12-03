@@ -1,28 +1,54 @@
-.venv/
-__pycache__/
-*.pyc
-data/*.db
-*.zip
 
 # Environment variables and secrets
 .env
 .env.*
 !.env.example
+!backend/.env.example
+.streamlit/secrets.toml
+backend/.streamlit/secrets.toml
 
 # Python virtual environments
 venv/
 .venv/
+backend/venv/
+backend/.venv/
 
 # Python cache
 __pycache__/
-*.py[cod]
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+data/*.db
+
+# Backend runtime data
+backend/data/*
+!backend/data/.gitkeep
+backend/logs/*
+!backend/logs/.gitkeep
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Frontend dependencies and build files
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
 
 # IDE files
 .vscode/
 .idea/
 
-# Database files
-data/*.db
+# Operating system files
+.DS_Store
+Thumbs.db
 
-# Generated files
+# Generated archives
 *.zip

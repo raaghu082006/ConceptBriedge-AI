@@ -1,47 +1,158 @@
-# ConceptBridge AI — Every Concept Has a Connection
+ # ConceptBridge AI
+### Every Concept Has a Connection
 
-ConceptBridge AI is a human-centred, AI-powered concept-gap detection and personalized learning platform built for **CODERUSH 2026** by **Team NeuroNova**. It runs 100% locally in your existing `.venv` with zero paid APIs and zero invented AI statistics.
+**AI-Powered Concept-Gap Detection, Diagnostic Assessment, and Personalized Learning**
 
-## Design System
+**Team:** NeuroNova
+**Event:** IGNITRON 2K26 — CODERUSH 24-Hour Hackathon
+**Institution:** Bapuji Institute of Technology and Engineering (BIET), Davanagere
 
-- **Midnight Teal:** `#142C3A`
-- **Warm Sand:** `#D5A66B`
-- **Soft Ivory:** `#E8E4D9`
-- **Sage Green:** `#78958A`
-- **Dark Charcoal:** `#252B2A`
-- **Pure White:** `#FFFFFF`
+---
 
-## Key Capabilities
+## 1. Project Overview
 
-- **3D Opening, Login Success & Logout Animations:** Lightweight CSS/SVG 3D book & knowledge network transitions with Skip controls and `prefers-reduced-motion` support.
-- **Secure Local Authentication:** SQLite + `PBKDF2-HMAC-SHA256` (200,000 iterations, random 16-byte salts), revocable Remember Me tokens, and local 6-digit password reset verification.
-- **Intelligent Study Reader:** Zoomable PyMuPDF page renderer, page navigation, in-document search, text highlighting, dismissible smart reading suggestions, document-grounded doubt solver, and **English / Kannada / Hindi** explanations.
-- **Interactive Concept Map & Diagnostic Recovery:** NetworkX prerequisite graph, document-grounded diagnostic quizzes, ordered learning recovery plans, and real-data learning progress tracking.
+ConceptBridge AI is an AI-powered learning platform designed to identify students' foundational concept gaps and provide personalized learning support.
 
-## Project Structure
+It combines a learning interface with a FastAPI backend to support document-based learning, diagnostic assessments, adaptive explanations, and personalized study plans.
+
+## 2. Frontend Features
+
+- **Interactive UI:** Dashboard, login, registration, and navigation experiences.
+- **Secure Authentication:** Local SQLite authentication using PBKDF2-HMAC-SHA256.
+- **Intelligent Study Reader:** PDF rendering, zoom, page navigation, search, and highlighting.
+- **Multilingual Learning:** English, Kannada, and Hindi explanations.
+- **Concept Map:** Visualize prerequisite concepts and their relationships.
+- **Diagnostic Recovery:** Identify learning gaps and provide structured recovery plans.
+- **Learning Progress:** Track student learning activities and progress.
+
+## 3. Backend Features
+
+- **Study Material Ingestion:** PDF validation, text extraction, and semantic indexing.
+- **Grounded Concept Extraction:** Extract concepts, definitions, difficulty levels, and source evidence.
+- **Diagnostic Assessment:** Generate MCQs and evaluate submissions.
+- **Adaptive Learning:** Classify concept gaps and generate targeted practice.
+- **AI Learning Assistant:** Document-grounded answers with retrieval and citation verification.
+- **Personalized Study Planner:** Generate prioritized study schedules and learning analytics.
+
+## 4. Technology Stack
+
+| Layer | Technologies |
+|---|---|
+| Frontend | Streamlit, Python, CSS, SVG |
+| Backend | FastAPI, Uvicorn, Pydantic v2 |
+| AI | Google Gemini, google-genai |
+| Embeddings | gemini-embedding-001 |
+| Document Processing | PyMuPDF |
+| Database | SQLite |
+| Concept Mapping | NetworkX |
+| Authentication | PBKDF2-HMAC-SHA256 |
+| Testing | pytest, unittest, FastAPI TestClient |
+
+## 5. Repository Structure
 
 ```text
 ConceptBridge-AI/
-├── .streamlit/config.toml     # Midnight Teal / Soft Ivory / Dark Charcoal theme
-├── src/
-│   ├── animations.py          # 3D opening, login success & logout thank-you animations
-│   ├── auth.py                # Local SQLite auth & learning activity persistence
-│   ├── auth_views.py          # Login, Registration & Forgot Password views
-│   ├── concept_engine.py      # TF-IDF concept extraction & NetworkX graph
-│   ├── pdf_processor.py       # PyMuPDF text extraction
-│   ├── quiz_engine.py         # Document-grounded diagnostic quiz & grader
-│   ├── reading_assistant.py   # Contextual reader, doubt solver & smart suggestions
-│   ├── recovery_engine.py     # Prerequisite-ordered recovery roadmap
-│   ├── styles.py              # Editorial CSS & responsive layout rules
-│   └── views.py               # Dashboard, Upload, Reader, Map, Quiz, Recovery, Progress, Settings, Profile
-├── tests/test_core.py         # Automated backend, auth, reader, and UI tests
-├── app.py                     # Main entry point & transition router
-└── requirements.txt           # Pinned dependencies from .venv
+├── backend/
+│   ├── api/                 # FastAPI application and routes
+│   ├── assets/
+│   ├── components/
+│   ├── config/
+│   ├── data/
+│   ├── database/
+│   ├── logs/
+│   ├── modules/
+│   ├── pages/
+│   ├── prompts/
+│   ├── tests/
+│   ├── uploads/
+│   ├── utils/
+│   ├── .streamlit/
+│   ├── .env.example
+│   ├── app.py
+│   ├── README.md
+│   └── requirements.txt
+├── docs/
+│   ├── API_DOCUMENTATION.md
+│   ├── BACKEND_COMPLETION_AUDIT.md
+│   ├── BACKEND_SETUP.md
+│   └── INTEGRATION_DOCUMENTATION.md
+├── src/                     # Frontend modules
+├── tests/                   # Frontend tests
+├── .streamlit/              # Frontend configuration
+├── app.py                   # Frontend entry point
+├── requirements.txt         # Frontend dependencies
+├── pytest.ini
+├── .gitignore
+└── README.md
 ```
 
-## Run & Test (Windows PowerShell)
+## 6. Running the Backend
+
+Open PowerShell at the repository root.
+
+```powershell
+python -m venv backend\venv
+.\backend\venv\Scripts\Activate.ps1
+pip install -r backend\requirements.txt
+Copy-Item backend\.env.example backend\.env
+```
+
+Configure the required environment variables in `backend/.env`, including your Gemini API key and authentication secret.
+
+Initialize the database:
+
+```powershell
+python -c "from backend.database.db import init_db, verify_schema; init_db(); print(verify_schema())"
+```
+
+Start the FastAPI server:
+
+```powershell
+python -m uvicorn backend.api.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Useful endpoints:
+
+- Health: `http://127.0.0.1:8000/api/health`
+- Swagger UI: `http://127.0.0.1:8000/docs`
+- ReDoc: `http://127.0.0.1:8000/redoc`
+
+## 7. Running the Frontend
+
+Install the frontend dependencies in the project environment and run:
 
 ```powershell
 .venv\Scripts\streamlit.exe run app.py
-.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
+
+If using Python directly:
+
+```powershell
+python -m streamlit run app.py
+```
+
+## 8. Running Tests
+
+Backend tests:
+
+```powershell
+python -m pytest backend/tests -v
+```
+
+Frontend tests:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+## 9. Documentation
+
+- Backend architecture: `backend/README.md`
+- Backend setup: `docs/BACKEND_SETUP.md`
+- REST API contract: `docs/API_DOCUMENTATION.md`
+- Frontend and backend integration: `docs/INTEGRATION_DOCUMENTATION.md`
+- Backend completion audit: `docs/BACKEND_COMPLETION_AUDIT.md`
+
+---
+
+**ConceptBridge AI — Bridging the gap between learning and understanding.**
